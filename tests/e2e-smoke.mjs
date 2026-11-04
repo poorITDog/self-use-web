@@ -25,7 +25,7 @@ ensurePuppeteer();
 const puppeteer = (await import("puppeteer-core")).default;
 
 const browser = await puppeteer.launch({
-  executablePath: "/usr/local/bin/google-chrome",
+  executablePath: process.env.CHROME_PATH || "/usr/local/bin/google-chrome",
   headless: true,
   args: ["--no-sandbox", "--disable-setuid-sandbox"]
 });
@@ -34,7 +34,8 @@ const page = await browser.newPage();
 const errors = [];
 page.on("pageerror", (e) => errors.push(String(e)));
 page.on("console", (msg) => {
-  if (msg.type() === "error") errors.push(msg.text());
+  // External fonts / Google sign-in may be unreachable in CI sandboxes.
+  if (msg.type() === "error" && !/net::ERR_/.test(msg.text())) errors.push(msg.text());
 });
 
 await page.goto("http://127.0.0.1:8765/index.html", { waitUntil: "networkidle0" });
@@ -50,8 +51,8 @@ async function assert(cond, name) {
   console.log("PASS:", name);
 }
 
-const brand = await page.$eval(".app-bar-title", (el) => el.getAttribute("aria-label") || el.textContent.trim());
-await assert(brand === "Solara", "brand mark visible on habits");
+const brand = await page.$eval(".app-bar-title", (el) => el.textContent.trim());
+await assert(brand === "今天", "habits app bar titled 今天");
 
 // default tab is habits; today panel is default (no primary seg)
 const activeNav = await page.$eval("#nav button.active", (el) => el.getAttribute("data-nav"));
@@ -137,10 +138,10 @@ await assert(!await page.$(".goals-teaser"), "today has no goals teaser");
 await page.waitForSelector(".habit-checkin-row .check-row, .habit-checkin-row [data-toggle]");
 await page.evaluate(() => document.querySelector(".habit-checkin-row [data-toggle]").click());
 await page.waitForFunction(() => {
-  const ring = document.querySelector(".app-bar-ring-label, .progress-ring-inner strong");
+  const ring = document.querySelector(".sun-dial-count, .app-bar-ring-label, .progress-ring-inner strong");
   return ring && (ring.textContent.includes("1/") || ring.textContent.includes("100"));
 });
-const rate = await page.$eval(".app-bar-ring-label, .progress-ring-inner strong", (el) => el.textContent);
+const rate = await page.$eval(".sun-dial-count, .app-bar-ring-label, .progress-ring-inner strong", (el) => el.textContent);
 await assert(rate.includes("1/") || rate.includes("100"), "completion updates after yes/no checkin");
 
 // habit dashboard boxes on board

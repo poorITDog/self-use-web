@@ -5,7 +5,7 @@
   var TOKEN_KEY = "solara-google-token";
   var DRIVE_FILE = "solara-v1.json";
   var DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.appdata";
-  var BASE_COLORS = ["#C67139", "#7A8A5E", "#D45A3C", "#3F7F9A", "#BC6C25", "#6A994E", "#E07A5F", "#556344"];
+  var BASE_COLORS = ["#E8902A", "#3E7BD6", "#2F9E7A", "#D9534F", "#8B6FD6", "#C99A1E", "#3A9FBF", "#D4669A"];
   var GROUPS = ["早上", "下午", "晚上", "健康", "工作", "生活"];
   var TIME_GROUPS = ["早上", "下午", "晚上", "其他"];
   var DOW = ["日", "一", "二", "三", "四", "五", "六"];
@@ -52,16 +52,16 @@
   var AUTO_SYNC_MS = 3 * 60 * 1000;
 
   var THEME_COLORS = {
-    sunshine: "#f5ead8",
-    sea: "#e7eef2",
-    fire: "#f6e4d6",
-    ocean: "#cfe8f2",
-    nightcity: "#1a1f2e",
-    forest: "#e4efe6",
-    mountain: "#e8eef5",
-    aurora: "#1c2433",
-    dusk: "#f3e0d4",
-    photo: "#f5ead8"
+    sunshine: "#eef0f2",
+    sea: "#e4eff3",
+    fire: "#f6e9e3",
+    ocean: "#d9ecf6",
+    nightcity: "#0f1220",
+    forest: "#e6efe2",
+    mountain: "#e3e9f0",
+    aurora: "#0c1422",
+    dusk: "#f3e4dc",
+    photo: "#eef0f2"
   };
 
   function colors() {
@@ -879,6 +879,19 @@
     return result.action === "push" || result.action === "merge" || result.winner === "local";
   }
 
+  // Dark or light text for a given background, by relative luminance.
+  function inkOn(hex) {
+    var m = /^#?([0-9a-f]{6})$/i.exec(String(hex || "").trim());
+    if (!m) return "#1c2140";
+    var n = parseInt(m[1], 16);
+    var ch = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map(function (v) {
+      v /= 255;
+      return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+    });
+    var L = 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+    return L > 0.4 ? "#1c2140" : "#ffffff";
+  }
+
   function applyTheme() {
     var t = state.settings.theme || "sunshine";
     document.body.setAttribute("data-theme", t);
@@ -889,18 +902,19 @@
     if (t === "photo" && state.settings.photoDataUrl) {
       // Washed photo sit-back treatment (Organic .washed feel)
       document.body.style.setProperty("--photo",
-        "linear-gradient(180deg, rgba(251,246,238,0.72), rgba(245,234,216,0.82)), url('" + state.settings.photoDataUrl + "')");
+        "linear-gradient(180deg, rgba(238,240,242,0.55), rgba(246,243,236,0.78)), url('" + state.settings.photoDataUrl + "')");
       if (state.settings.palette && state.settings.palette[0]) {
         var a0 = state.settings.palette[0];
         var a1 = state.settings.palette[1] || a0;
-        document.documentElement.style.setProperty("--color-accent", a0);
-        document.documentElement.style.setProperty("--color-accent-2", a1);
-        document.documentElement.style.setProperty("--accent", a0);
-        document.documentElement.style.setProperty("--accent-2", a1);
-        document.documentElement.style.setProperty("--accent-soft", "color-mix(in srgb, " + a0 + " 22%, white)");
+        document.body.style.setProperty("--photo-sun", a0);
+        document.body.style.setProperty("--photo-sun-ink", inkOn(a0));
+        document.body.style.setProperty("--leaf", a1);
       }
     } else {
       document.body.style.removeProperty("--photo");
+      document.body.style.removeProperty("--photo-sun");
+      document.body.style.removeProperty("--photo-sun-ink");
+      document.body.style.removeProperty("--leaf");
       document.documentElement.style.removeProperty("--color-accent");
       document.documentElement.style.removeProperty("--color-accent-2");
       document.documentElement.style.removeProperty("--accent");
@@ -1804,12 +1818,12 @@
 
   function renderAppBar() {
     var view = ui.view;
-    var title = view === "habits" ? "Solara" : (VIEW_TITLES[view] || "Solara");
+    var title = view === "habits" ? "今天" : (VIEW_TITLES[view] || "Solara");
     var html = '<div class="app-bar-start' + (view === "habits" ? " app-bar-brand" : "") + '">';
     if (view === "habits") {
       html += '<div class="app-bar-brand-text">' +
-        '<h1 class="app-bar-title" aria-label="Solara">' + title + "</h1>" +
-        '<div class="app-bar-sub">' + dateChipLabel() + "</div></div>";
+        '<h1 class="app-bar-title">' + title + "</h1>" +
+        '<div class="app-bar-sub">' + dateChipLabel() + " 星期" + DOW[new Date().getDay()] + "</div></div>";
     } else {
       html += '<h1 class="app-bar-title">' + title + "</h1>";
       if (view === "diary") {
@@ -1828,7 +1842,6 @@
         (syncStatus === "needsAuth" ? "登入已過期，點一下重新同步" : "點一下立即同步：" + syncStatusLabel()) +
         '" aria-label="雲端同步狀態：' + escAttr(syncStatusLabel()) +
         '"><span class="sync-dot" aria-hidden="true"></span></button>';
-      html += appBarProgressRingHtml(doneCount, todayHabits.length);
     }
     html += "</div>";
     var bar = document.getElementById("appBar");
@@ -2682,6 +2695,78 @@
       boardLink + "</div></div>";
   }
 
+  // Sun dial: the day drawn as an arc from 05:00 to 23:00. Each time-of-day
+  // segment fills with sun as its habits are done; the sun dot marks "now".
+  var DIAL = { cx: 170, cy: 112, rx: 150, ry: 96, start: 5, end: 23 };
+  var DIAL_SEGS = [
+    { group: "早上", from: 5, to: 12 },
+    { group: "下午", from: 12, to: 18 },
+    { group: "晚上", from: 18, to: 23 }
+  ];
+
+  function dialPoint(hour) {
+    var t = Math.min(1, Math.max(0, (hour - DIAL.start) / (DIAL.end - DIAL.start)));
+    var a = Math.PI * (1 - t);
+    return { x: DIAL.cx + DIAL.rx * Math.cos(a), y: DIAL.cy - DIAL.ry * Math.sin(a) };
+  }
+
+  function dialArc(h0, h1) {
+    var p0 = dialPoint(h0);
+    var p1 = dialPoint(h1);
+    return "M" + p0.x.toFixed(1) + " " + p0.y.toFixed(1) +
+      " A" + DIAL.rx + " " + DIAL.ry + " 0 0 1 " + p1.x.toFixed(1) + " " + p1.y.toFixed(1);
+  }
+
+  function sunDialHtml(todayHabits) {
+    var key = todayKey();
+    var now = new Date();
+    var hour = now.getHours() + now.getMinutes() / 60;
+    var total = todayHabits.length;
+    var doneAll = todayHabits.filter(function (h) { return isHabitDone(h, key); }).length;
+    var gap = 0.18;
+    var svg = "";
+    var legend = "";
+    DIAL_SEGS.forEach(function (s) {
+      var list = todayHabits.filter(function (h) { return h.group === s.group; });
+      var done = list.filter(function (h) { return isHabitDone(h, key); }).length;
+      var frac = list.length ? done / list.length : 0;
+      var a0 = s.from + gap;
+      var a1 = s.to - gap;
+      var isNow = hour >= s.from && hour < s.to;
+      svg += '<path class="dial-track' + (list.length ? "" : " empty") + '" d="' + dialArc(a0, a1) + '"/>';
+      if (frac > 0) {
+        svg += '<path class="dial-fill" d="' + dialArc(a0, a0 + (a1 - a0) * frac) + '"/>';
+      }
+      legend += '<span class="dial-seg' + (isNow ? " now" : "") + (list.length && done === list.length ? " full" : "") + '">' +
+        '<span class="dial-seg-name">' + s.group + "</span>" +
+        '<span class="dial-seg-count">' + (list.length ? done + "/" + list.length : "–") + "</span></span>";
+    });
+    var day = hour >= DIAL.start && hour <= DIAL.end;
+    var sp = dialPoint(Math.min(DIAL.end, Math.max(DIAL.start, hour)));
+    svg += '<line class="dial-horizon" x1="6" y1="' + DIAL.cy + '" x2="334" y2="' + DIAL.cy + '"/>';
+    svg += '<circle class="dial-sun-halo' + (day ? "" : " night") + '" cx="' + sp.x.toFixed(1) + '" cy="' + sp.y.toFixed(1) + '" r="15"/>' +
+      '<circle class="dial-sun' + (day ? "" : " night") + '" cx="' + sp.x.toFixed(1) + '" cy="' + sp.y.toFixed(1) + '" r="8"/>';
+
+    var nowMin = now.getHours() * 60 + now.getMinutes();
+    var pending = todayHabits.filter(function (h) { return !isHabitDone(h, key); })
+      .sort(function (a, b) { return timeToMinutes(a.timeOfDay) - timeToMinutes(b.timeOfDay); });
+    var next = pending.filter(function (h) { return timeToMinutes(h.timeEnd || h.timeOfDay) >= nowMin; })[0] || pending[0];
+    var line;
+    if (!total) line = "今天沒有排程";
+    else if (!next) line = "今天全部完成";
+    else line = "下一個　" + esc(next.name) + (next.timeOfDay ? '　<span class="dial-next-time">' + esc(next.timeOfDay) + "</span>" : "");
+
+    return '<section class="sun-dial' + (total && doneAll === total ? " all-done" : "") + '" aria-label="今天完成 ' + doneAll + "/" + total + '">' +
+      '<div class="sun-dial-figure">' +
+      '<svg class="sun-dial-svg" viewBox="0 0 340 122" aria-hidden="true">' + svg + "</svg>" +
+      '<div class="sun-dial-center">' +
+      '<div class="sun-dial-count"><strong>' + doneAll + "</strong><span>/" + total + "</span></div>" +
+      '<div class="sun-dial-label">今天完成</div></div></div>' +
+      '<div class="sun-dial-legend">' + legend + "</div>" +
+      '<p class="sun-dial-next">' + line + "</p>" +
+      "</section>";
+  }
+
   function renderHabits() {
     var key = todayKey();
     var todayHabits = state.habits.filter(function (h) { return !h.archived && habitDueOn(h, key); });
@@ -2690,15 +2775,18 @@
     if (!active.length) ui.habitsPanel = "today";
     var panel = ui.habitsPanel === "board" ? "board" : "today";
     // Today: week streak → habits. Board opens from week foot / board toolbar.
-    var html = weekSummaryHtml(panel);
+    var html;
     if (!active.length) {
-      html += emptyHabitsHtml();
+      html = weekSummaryHtml(panel) + emptyHabitsHtml();
     } else if (panel === "board") {
-      html += habitBoardHtml(active);
+      html = weekSummaryHtml(panel) + habitBoardHtml(active);
       html += activeGoalsStripHtml();
     } else {
+      // Today: act first (dial → list), reflect after (week summary).
+      html = sunDialHtml(todayHabits);
       html += todayStripHtml(todayHabits);
       html += todayCheckinHtml(todayHabits);
+      html += weekSummaryHtml(panel);
     }
     document.getElementById("view-habits").innerHTML = html;
   }
@@ -3542,12 +3630,12 @@
         var age = birthdayAge(c);
         html += '<div class="countdown-card" style="--cdcolor:' + (c.color || colors()[0]) + '">' +
           '<div class="countdown-hero">' + disp.value + '<span class="countdown-unit">' + disp.label + "</span></div>" +
-          "<div><strong>" + esc(c.emoji || "🎯") + " " + esc(c.title) + "</strong>" +
-          '<div class="muted">' + countdownKindLabel(c.kind || "countdown") +
-          " · " + new Date(nextAt).toLocaleDateString("zh-HK", { year: "numeric", month: "long", day: "numeric" }) +
-          (days <= 0 ? " · 已到達" : " · 還有 " + days + " 天") +
-          (age != null ? " · " + age + " 歲" : "") +
-          (c.repeat && c.repeat !== "none" ? " · " + ({ yearly: "每年", monthly: "每月", weekly: "每週" }[c.repeat] || "") : "") +
+          '<div class="cd-body"><strong class="cd-title"><span class="cd-emoji" aria-hidden="true">' + esc(c.emoji || "🎯") + "</span>" + esc(c.title) + "</strong>" +
+          '<div class="cd-date">' + new Date(nextAt).toLocaleDateString("zh-HK", { year: "numeric", month: "long", day: "numeric", weekday: "short" }) + "</div>" +
+          '<div class="cd-tags"><span class="cd-tag">' + countdownKindLabel(c.kind || "countdown") + "</span>" +
+          (days <= 0 ? '<span class="cd-tag now">已到達</span>' : "") +
+          (age != null ? '<span class="cd-tag">' + age + " 歲</span>" : "") +
+          (c.repeat && c.repeat !== "none" ? '<span class="cd-tag">' + ({ yearly: "每年", monthly: "每月", weekly: "每週" }[c.repeat] || "") + "</span>" : "") +
           "</div></div>" +
           '<button class="btn sm ghost" data-edit-countdown="' + c.id + '">編輯</button></div>';
       });
@@ -3645,7 +3733,7 @@
     var offset = circ * (1 - elapsed);
     var mm = Math.floor(remain / 60000);
     var ss = Math.floor((remain % 60000) / 1000);
-    var modeLabel = ui.focus.mode === "focus" ? "專注 · 番茄鐘" : "休息 · 恢復中";
+    var modeLabel = ui.focus.mode === "focus" ? "專注中" : "休息中";
     var presets = [25, 15, 5];
     var curMin = Number(state.settings.focusMin || 25);
     var html = '<div class="seg focus-presets">';
@@ -3671,9 +3759,17 @@
       ? state.habits.find(function (h) { return h.id === ui.focus.habitId; })
       : null;
     html += '<div class="focus-habit-pill">' +
-      (bound ? "綁定 · " + esc(bound.name) : (ui.focus.running ? "進行中" : "未綁定習慣")) +
+      (bound ? "計入　" + esc(bound.name) : (ui.focus.running ? "進行中" : "未綁定習慣")) +
       "</div>";
-    html += '<div class="field"><label>綁定習慣（可選）</label><select id="focusHabit"><option value="">—</option>';
+    html += '<div class="focus-actions">' +
+      '<button class="btn" data-focus="' + (ui.focus.running ? "pause" : "start") + '">' +
+      (ui.focus.running ? "暫停" : "開始") + "</button>" +
+      '<button class="btn ghost" data-focus="reset" aria-label="重設">' +
+      '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></button>' +
+      '<button class="btn soft" data-focus="switch">' +
+      (ui.focus.mode === "focus" ? "切去休息" : "切去專注") + "</button></div>";
+    html += '<div class="focus-settings">' +
+      '<div class="field"><label>綁定習慣（可選）</label><select id="focusHabit"><option value="">—</option>';
     state.habits.filter(function (h) { return !h.archived && h.type === "duration"; }).forEach(function (h) {
       html += '<option value="' + h.id + '"' + (ui.focus.habitId === h.id ? " selected" : "") + ">" + esc(h.name) + "</option>";
     });
@@ -3682,16 +3778,9 @@
       (state.settings.focusMin || 25) + '" /></div>' +
       '<div class="field"><label>休息（分）</label><input id="breakMin" type="number" min="1" value="' +
       (state.settings.breakMin || 5) + '" /></div></div>';
-    html += '<div class="settings-row" style="padding:0;margin-top:8px"><label class="settings-row-label">' +
+    html += '<div class="settings-row focus-sound-row"><label class="settings-row-label">' +
       '<input type="checkbox" id="focusSoundEnabled"' +
-      (state.settings.focusSoundEnabled !== false ? " checked" : "") + " /> 提示音</label></div>";
-    html += '<div class="focus-actions">' +
-      '<button class="btn" data-focus="' + (ui.focus.running ? "pause" : "start") + '">' +
-      (ui.focus.running ? "暫停" : "開始") + "</button>" +
-      '<button class="btn ghost" data-focus="reset" aria-label="重設">' +
-      '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></button>' +
-      '<button class="btn soft" data-focus="switch">' +
-      (ui.focus.mode === "focus" ? "切去休息" : "切去專注") + "</button></div>";
+      (state.settings.focusSoundEnabled !== false ? " checked" : "") + " /> 完成時播放提示音</label></div></div>";
     var todayFocus = state.focusSessions.filter(function (s) { return dateKey(s.startedAt) === todayKey(); });
     var sum = todayFocus.reduce(function (a, s) { return a + Number(s.minutes || 0); }, 0);
     var weekStart = startOfWeekMon(new Date());
@@ -4155,9 +4244,9 @@
   function renderThemePanel() {
     var cur = state.settings.theme || "sunshine";
     var themes = [
-      { id: "sunshine", name: "Organic 暖沙", previewClass: "preview-sunshine" },
-      { id: "sea", name: "Organic 海霧", previewClass: "preview-sea" },
-      { id: "fire", name: "Organic 赤陶", previewClass: "preview-fire" },
+      { id: "sunshine", name: "日暖", previewClass: "preview-sunshine" },
+      { id: "sea", name: "海霧", previewClass: "preview-sea" },
+      { id: "fire", name: "赤焰", previewClass: "preview-fire" },
       { id: "ocean", name: "海岸晴空", previewClass: "preview-ocean" },
       { id: "nightcity", name: "夜景城市", previewClass: "preview-nightcity" },
       { id: "forest", name: "林間晨光", previewClass: "preview-forest" },
@@ -4167,7 +4256,7 @@
       { id: "photo", name: "自訂相片", previewClass: "preview-photo", photo: state.settings.photoDataUrl }
     ];
     var html = '<div class="settings-group"><div class="settings-group-title">主題</div>';
-    html += '<p class="muted tiny" style="margin:0 16px 8px">風景主題會在背景顯示場景；亦可上傳自己的相片。</p>';
+    html += '<p class="muted tiny" style="margin:0 16px 8px">主題會改變整個 App 的底色和強調色；亦可用自己的相片做背景。</p>';
     html += '<div style="padding:12px 16px"><div class="theme-grid">';
     themes.forEach(function (th) {
       var previewStyle = th.photo ? ' style="background-image:linear-gradient(180deg,rgba(255,255,255,0.4),rgba(0,0,0,0.3)),url(' + th.photo + ');background-size:cover"' : "";
@@ -4196,9 +4285,9 @@
     html += '<div class="settings-row"><span class="settings-row-label">狀態</span>' +
       '<span class="chip sync-chip sync-' + syncStatus + '">' + syncStatusLabel() + "</span></div>";
     html += '<div class="settings-row" style="flex-direction:column;align-items:stretch">' +
-      '<p class="muted tiny" style="margin:0">Git 式同步：先拉取合併，再上傳（' + DRIVE_FILE +
-      "）。空本機不會覆寫雲端；取消打卡／刪除唔會被舊雲端蓋返已完成／已刪項目。" +
-      "開啟 App 或返回時會自動登入並同步；背景定時同步不會反覆彈出 Google 視窗。若你關閉登入視窗，可按「立即同步」再登。</p></div>";
+      '<p class="muted tiny" style="margin:0">先下載合併，再上傳（' + DRIVE_FILE +
+      "）。空本機不會覆寫雲端；取消打卡或刪除的項目不會被舊雲端資料救返。" +
+      "開啟 App 時會自動同步；如果你關閉了登入視窗，按「立即同步」再登入。</p></div>";
     html += '<div class="settings-row" style="flex-direction:column;align-items:stretch">' +
       '<label class="settings-row-label">OAuth Client ID</label>' +
       '<input id="googleClientId" value="' + escAttr(state.settings.googleClientId || "") +
@@ -4406,7 +4495,9 @@
       if (!open.length) {
         html += '<div class="empty compact"><p>未完成都清空了</p></div>';
       } else {
+        html += '<div class="task-group">';
         open.forEach(function (t) { html += taskRowHtml(t); });
+        html += "</div>";
       }
       if (done.length) {
         var expanded = !!ui.tasksDoneOpen;
@@ -4552,6 +4643,7 @@
     if (fab) {
       // Habits / tasks already have app-bar +; hide FAB so it doesn't cover trailing rows.
       fab.hidden = ui.view === "habits" || ui.view === "tasks" || ui.view === "diary" ||
+        ui.view === "focus" || ui.view === "settings" ||
         (ui.view === "calendar" && ui.calMode === "timetable");
     }
     if (state.settings.notifyEnabled) scheduleHabitNotifications();
@@ -4948,7 +5040,7 @@
     var calMode = t.closest("[data-cal-mode]");
     if (calMode) {
       ui.calMode = calMode.getAttribute("data-cal-mode");
-      renderCalendar();
+      render();
       return;
     }
 
@@ -5159,6 +5251,28 @@
         setSyncStatus("disconnected");
       }
     }, 100);
+  }
+
+  // Hairline under the app bar only once content scrolls beneath it.
+  function syncAppBarEdge() {
+    var bar = document.getElementById("appBar");
+    if (bar) bar.classList.toggle("scrolled", window.scrollY > 4);
+  }
+  window.addEventListener("scroll", syncAppBarEdge, { passive: true });
+
+  // Keep the sun dial's "now" honest while the app stays open.
+  setInterval(function () {
+    if (ui.view === "habits" && ui.habitsPanel !== "board" && !document.hidden &&
+      !document.getElementById("modalBackdrop").classList.contains("open")) {
+      renderHabits();
+    }
+  }, 5 * 60 * 1000);
+
+  // Offline shell: cache app files so the home-screen app opens without network.
+  if ("serviceWorker" in navigator && location.protocol === "https:") {
+    window.addEventListener("load", function () {
+      navigator.serviceWorker.register("sw.js").catch(function () {});
+    });
   }
 
   applyTheme();

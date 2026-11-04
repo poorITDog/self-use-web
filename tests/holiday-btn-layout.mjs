@@ -13,7 +13,7 @@ try {
 }
 const puppeteer = (await import("puppeteer-core")).default;
 const browser = await puppeteer.launch({
-  executablePath: "/usr/local/bin/google-chrome",
+  executablePath: process.env.CHROME_PATH || "/usr/local/bin/google-chrome",
   headless: true,
   args: ["--no-sandbox", "--disable-setuid-sandbox"]
 });
