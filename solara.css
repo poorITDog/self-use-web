@@ -5621,3 +5621,17 @@ input[type="checkbox"] { accent-color: var(--ink); width: 18px; height: 18px; }
 .settings-row .sync-chip.sync-failed,
 .settings-row .sync-chip.sync-needsAuth { background: color-mix(in srgb, var(--danger) 12%, var(--paper)); color: var(--danger); }
 details.advanced-sync { background: var(--fill); border: 0; border-radius: var(--radius); }
+
+/* Habit detail sheet */
+.sheet-back { color: var(--ink); }
+.sheet-back:active { background: var(--fill); }
+.modal .habit-detail-quick-actions { padding: 0 20px; margin: 6px 0 14px; }
+.modal .habit-detail-quick-actions .btn.sm.ghost { border: 0; background: var(--paper); box-shadow: var(--shadow-sm); }
+.habit-detail-hero { background: var(--paper); }
+.habit-detail-footer { background: color-mix(in srgb, var(--ground) 92%, transparent); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+.habit-detail-footer .btn.warn { background: transparent; color: var(--danger); }
+.habit-cal-nav .btn.sm.ghost { border: 0; background: var(--paper); box-shadow: var(--shadow-sm); width: 36px; padding: 0; }
+
+.sun-dial-figure { max-width: 420px; margin: 0 auto; }
+.sun-dial-center { bottom: 12%; }
+.sun-dial-legend { max-width: 460px; margin-left: auto; margin-right: auto; }

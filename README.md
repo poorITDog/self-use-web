@@ -58,14 +58,13 @@ python3 -m http.server 8765
 | 專注 | Pomodoro 番茄鐘（可綁定計時習慣） |
 | 設定 | 目標、主題、提醒、Google Drive 自動同步 |
 
-### 主題
+### 設計（v2「日晷」）
 
-- **Sunshine** — 暖奶油／金色天空漸層 + 陽光光暈（accent `#F4A261`）
-- **Blue Sea** — 柔和粉藍漸層 + 底部海浪場景（accent `#58A8D8`）
-- **Warm Fire** — 蜜桃／珊瑚漸層（accent `#E76F51`）
-- **自訂相片** — 上傳相片 → 自動抽色作 accent，相片作半透明背景
-
-整個 App 介面（背景、導覽、按鈕、卡片）會隨主題變化。
+- **今天頁**：頂部日晷——一日由 05:00 到 23:00 畫成一條弧線，早上／下午／晚上三段隨完成度填滿，太陽點標示而家嘅時間，下面提示「下一個」習慣。
+- **色彩**：夜藍墨色做文字同主要按鈕，一個太陽色只用嚟表示「而家」「已完成」「進度」。
+- **字體**：Instrument Sans（數字、英文）+ Noto Sans TC（中文）。
+- **主題**：日暖、海霧、赤焰、海岸晴空、林間晨光、山嵐薄霧、黃昏海岸，深色嘅夜景城市、極光夜空，同自訂相片（自動抽色）。每個主題只設六個基本色，其餘全部推算。
+- **離線**：`sw.js` 快取 App 檔案，加咗落主畫面後冇網都開得到。
 
 ### 提醒
 
@@ -86,7 +85,7 @@ python3 -m http.server 8765
 python3 -m http.server 8765
 node --check solara.js
 node tests/storage-test.mjs
-node tests/e2e-smoke.mjs   # 需要 Chrome + 本機 8765
+node tests/e2e-smoke.mjs   # 需要 Chrome + 本機 8765（可用 CHROME_PATH 指定 Chrome 路徑）
 ```
 
 設計計劃見 [`PLAN.md`](PLAN.md)。
