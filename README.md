@@ -73,7 +73,8 @@ python3 -m http.server 8765
 
 ### 同步
 
-- **Google Drive 自動同步**（預設路徑）：GIS OAuth + `appDataFolder`，見 [`sync/README.md`](sync/README.md)
+- **GitHub 自動同步**（推薦）：貼一次 gist token，之後唔使再登入，見 [`sync/README.md`](sync/README.md)
+- **Google Drive 自動同步**（其他方式）：GIS OAuth + `appDataFolder`，約每個鐘要重新登入
 - **匯出／匯入 JSON**（永遠可用；可手動放至 iCloud Drive）
 - **舊版 Apps Script**：設定頁「進階／舊版同步」
 
@@ -85,6 +86,7 @@ python3 -m http.server 8765
 python3 -m http.server 8765
 node --check solara.js
 node tests/storage-test.mjs
+node tests/github-sync-test.mjs   # 需要 Chrome + 本機 8765
 node tests/e2e-smoke.mjs   # 需要 Chrome + 本機 8765（可用 CHROME_PATH 指定 Chrome 路徑）
 ```
 

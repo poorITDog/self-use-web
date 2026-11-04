@@ -3,6 +3,10 @@
 
   var STORAGE_KEY = "solara-v1";
   var TOKEN_KEY = "solara-google-token";
+  // GitHub sync credentials live outside state so they are never uploaded.
+  var GH_KEY = "solara-github";
+  var GH_FILE = "solara-v1.json";
+  var GH_TOKEN_URL = "https://github.com/settings/tokens/new?scopes=gist&description=Solara%20sync";
   var DRIVE_FILE = "solara-v1.json";
   var DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.appdata";
   var BASE_COLORS = ["#E8902A", "#3E7BD6", "#2F9E7A", "#D9534F", "#8B6FD6", "#C99A1E", "#3A9FBF", "#D4669A"];
@@ -392,13 +396,123 @@
   }
 
   function syncStatusLabel() {
-    if (!state.settings.googleConnected) return "未連接";
+    if (!syncConnected()) return "未連接";
     if (syncStatus === "syncing") return "同步中";
     if (syncStatus === "failed") return "失敗";
     if (syncStatus === "synced") return "已同步";
-    if (syncStatus === "needsAuth") return "需重新登入";
+    if (syncStatus === "needsAuth") return syncProvider() === "github" ? "Token 失效" : "需重新登入";
     return "已連接";
   }
+
+  // ── Sync providers ──
+  // "github": secret gist via personal access token — never expires, never prompts.
+  // "drive": Google Drive appDataFolder via GIS — token lasts ~1 hour.
+  function ghCreds() {
+    try {
+      var c = JSON.parse(localStorage.getItem(GH_KEY) || "null");
+      return c && c.token ? c : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function ghStore(c) {
+    if (c) localStorage.setItem(GH_KEY, JSON.stringify(c));
+    else localStorage.removeItem(GH_KEY);
+  }
+
+  function syncProvider() {
+    if (ghCreds()) return "github";
+    if (state.settings.googleConnected) return "drive";
+    return "";
+  }
+
+  function syncConnected() {
+    return !!syncProvider();
+  }
+
+  function ghApi(token, path, opts) {
+    opts = opts || {};
+    return fetch("https://api.github.com" + path, {
+      method: opts.method || "GET",
+      cache: "no-store",
+      headers: {
+        Authorization: "Bearer " + token,
+        Accept: "application/vnd.github+json",
+        "Content-Type": "application/json"
+      },
+      body: opts.body ? JSON.stringify(opts.body) : undefined
+    }).then(function (r) {
+      if (r.status === 401) {
+        var err = new Error("gh_auth");
+        err.auth = true;
+        throw err;
+      }
+      if (r.status === 404 && opts.allow404) return null;
+      if (!r.ok) throw new Error("gh_" + r.status);
+      return r.json();
+    });
+  }
+
+  var githubTransport = {
+    auth: function () {
+      var c = ghCreds();
+      return Promise.resolve(c ? c.token : null);
+    },
+    findGist: function (token) {
+      var c = ghCreds();
+      if (c && c.gistId) return Promise.resolve(c.gistId);
+      return ghApi(token, "/gists?per_page=100").then(function (list) {
+        var hit = (list || []).filter(function (g) {
+          return g && g.files && g.files[GH_FILE];
+        })[0];
+        if (hit) {
+          var cur = ghCreds();
+          if (cur) { cur.gistId = hit.id; ghStore(cur); }
+          return hit.id;
+        }
+        return null;
+      });
+    },
+    load: function (token) {
+      var self = this;
+      return self.findGist(token).then(function (id) {
+        if (!id) return { file: null, remote: null, remoteTs: 0 };
+        return ghApi(token, "/gists/" + id, { allow404: true }).then(function (g) {
+          if (!g) {
+            var cur = ghCreds();
+            if (cur) { delete cur.gistId; ghStore(cur); }
+            return { file: null, remote: null, remoteTs: 0 };
+          }
+          var f = g.files && g.files[GH_FILE];
+          if (!f) return { file: { id: id }, remote: null, remoteTs: 0 };
+          var text = f.truncated
+            ? fetch(f.raw_url, { cache: "no-store" }).then(function (r) { return r.text(); })
+            : Promise.resolve(f.content);
+          return text.then(function (t) {
+            var remote = null;
+            try { remote = JSON.parse(t); } catch (e) { remote = null; }
+            return { file: { id: id }, remote: remote, remoteTs: new Date(g.updated_at).getTime() };
+          });
+        });
+      });
+    },
+    save: function (token, file, payload) {
+      var files = {};
+      files[GH_FILE] = { content: JSON.stringify(payload) };
+      if (file && file.id) {
+        return ghApi(token, "/gists/" + file.id, { method: "PATCH", body: { files: files } });
+      }
+      return ghApi(token, "/gists", {
+        method: "POST",
+        body: { description: "Solara 日暖 — sync data", public: false, files: files }
+      }).then(function (g) {
+        var cur = ghCreds();
+        if (cur && g && g.id) { cur.gistId = g.id; ghStore(cur); }
+        return g;
+      });
+    }
+  };
 
   function renderSyncChip() {
     var el = document.getElementById("syncChip");
@@ -530,7 +644,7 @@
   // opts.allowPrompt: boot / return-to-app may re-login once; interval stays silent.
   function autoDriveSync(opts) {
     opts = opts || {};
-    if (!state.settings.googleConnected || state.settings.autoSync === false) {
+    if (!syncConnected() || state.settings.autoSync === false) {
       return Promise.resolve();
     }
     return driveSync({ push: true, allowPrompt: !!opts.allowPrompt });
@@ -538,7 +652,7 @@
 
   function startAutoSyncLoop() {
     clearInterval(autoSyncTimer);
-    if (!state.settings.googleConnected || state.settings.autoSync === false) return;
+    if (!syncConnected() || state.settings.autoSync === false) return;
     autoSyncTimer = setInterval(function () {
       // Interval never pops login — only boot/return auto-logon may prompt.
       if (document.visibilityState === "visible") autoDriveSync();
@@ -550,7 +664,8 @@
   function driveSync(opts) {
     opts = opts || {};
     var wantPush = opts.push !== false;
-    if (!state.settings.googleConnected) return Promise.resolve();
+    if (!syncConnected()) return Promise.resolve();
+    var isGh = syncProvider() === "github";
     // Scheduled/background sync respects autoSync; manual force always runs.
     if (!opts.force && state.settings.autoSync === false) return Promise.resolve();
     if (syncInFlight) {
@@ -572,15 +687,17 @@
     // Interval / edit debounce stay silent so Google UI does not spam.
     var wantInteractive = !!(opts.force || (opts.allowPrompt && !authPromptSkipped));
     var tokenOpts = { interactive: wantInteractive };
-    var p = getAccessToken(opts.force ? "" : "", tokenOpts).then(function (token) {
+    var auth = isGh ? githubTransport.auth() : getAccessToken("", tokenOpts);
+    var p = auth.then(function (token) {
       if (!token) {
         if (wantInteractive && !opts.force) authPromptSkipped = true;
         setSyncStatus(opts.force ? "failed" : "needsAuth");
         return runQueued();
       }
       authPromptSkipped = false;
-      return driveFindFile(token).then(function (file) {
-        var loadRemote = !file
+      var located = isGh ? Promise.resolve(null) : driveFindFile(token);
+      return located.then(function (file) {
+        var loadRemote = isGh ? githubTransport.load(token) : !file
           ? Promise.resolve({ file: null, remote: null, remoteTs: 0 })
           : fetch(
             "https://www.googleapis.com/drive/v3/files/" + file.id + "?alt=media",
@@ -635,9 +752,11 @@
             return runQueued(result);
           }
           var payload = state;
-          var write = pack.file
-            ? driveUpdateFile(token, pack.file.id, payload)
-            : driveCreateFile(token, payload);
+          var write = isGh
+            ? githubTransport.save(token, pack.file, payload)
+            : pack.file
+              ? driveUpdateFile(token, pack.file.id, payload)
+              : driveCreateFile(token, payload);
           return write.then(function () {
             state.syncBaseAt = Date.now();
             saveStateLocal();
@@ -648,9 +767,9 @@
       });
     });
     syncInFlight = p;
-    p.catch(function () {
+    p.catch(function (err) {
       if (syncInFlight === p) syncInFlight = null;
-      setSyncStatus("failed");
+      setSyncStatus(err && err.auth ? "needsAuth" : "failed");
       if (syncQueued) {
         syncQueued = false;
         driveSync({ push: true, force: !!opts.force });
@@ -670,7 +789,7 @@
   }
 
   function scheduleDriveUpload() {
-    if (!state.settings.googleConnected || state.settings.autoSync === false) return;
+    if (!syncConnected() || state.settings.autoSync === false) return;
     clearTimeout(uploadDebounce);
     // Automatic fetch+merge before push after every real edit.
     uploadDebounce = setTimeout(function () {
@@ -703,6 +822,40 @@
         render();
       });
     });
+  }
+
+  function connectGitHub() {
+    var el = document.getElementById("ghToken");
+    var token = el ? el.value.trim() : "";
+    if (!token) return toast("請先貼上 GitHub token");
+    setSyncStatus("syncing");
+    ghApi(token, "/user").then(function (user) {
+      ghStore({ token: token, login: (user && user.login) || "" });
+      // One provider at a time: GitHub replaces Drive.
+      state.settings.googleConnected = false;
+      clearStoredToken();
+      state.settings.autoSync = true;
+      saveStateLocal();
+      return driveSync({ push: true, force: true }).then(function (result) {
+        startAutoSyncLoop();
+        if (!(result && result.restoredFromEmpty)) toast("已連接 GitHub，之後會自動同步");
+        render();
+      });
+    }).catch(function (err) {
+      ghStore(null);
+      setSyncStatus("failed");
+      toast(err && err.auth ? "Token 無效，請檢查有冇 copy 齊" : "連接失敗，請檢查網絡");
+      render();
+    });
+  }
+
+  function disconnectGitHub() {
+    ghStore(null);
+    clearInterval(autoSyncTimer);
+    autoSyncTimer = null;
+    setSyncStatus("disconnected");
+    toast("已中斷 GitHub 同步（雲端資料保留）");
+    render();
   }
 
   function disconnectGoogleDrive() {
@@ -4279,45 +4432,76 @@
   }
 
   function renderSyncPanel() {
-    var connected = state.settings.googleConnected;
+    var provider = syncProvider();
+    var gh = ghCreds();
     var autoOn = state.settings.autoSync !== false;
-    var html = '<div class="settings-group"><div class="settings-group-title">Google Drive 自動同步</div>';
+    var html = '<div class="settings-group"><div class="settings-group-title">雲端同步</div>';
     html += '<div class="settings-row"><span class="settings-row-label">狀態</span>' +
       '<span class="chip sync-chip sync-' + syncStatus + '">' + syncStatusLabel() + "</span></div>";
-    html += '<div class="settings-row" style="flex-direction:column;align-items:stretch">' +
-      '<p class="muted tiny" style="margin:0">先下載合併，再上傳（' + DRIVE_FILE +
-      "）。空本機不會覆寫雲端；取消打卡或刪除的項目不會被舊雲端資料救返。" +
-      "開啟 App 時會自動同步；如果你關閉了登入視窗，按「立即同步」再登入。</p></div>";
-    html += '<div class="settings-row" style="flex-direction:column;align-items:stretch">' +
-      '<label class="settings-row-label">OAuth Client ID</label>' +
-      '<input id="googleClientId" value="' + escAttr(state.settings.googleClientId || "") +
-      '" placeholder="123456789.apps.googleusercontent.com" /></div>';
-    if (connected) {
+
+    if (provider === "github") {
+      html += '<div class="settings-row"><span class="settings-row-label">已連接 GitHub' +
+        (gh.login ? "（@" + esc(gh.login) + "）" : "") + "</span></div>";
       html += '<div class="settings-row"><label class="settings-row-label"><input type="checkbox" id="autoSyncToggle"' +
         (autoOn ? " checked" : "") + " /> 自動同步</label></div>" +
-        '<div class="settings-row" style="gap:8px;flex-wrap:wrap">' +
-        '<button class="btn sm soft" data-sync="drive-pull">立即同步</button>' +
-        '<button class="btn sm ghost" data-sync="disconnect">中斷連接</button></div>';
-    } else {
-      html += '<div class="settings-row"><button class="btn block" data-sync="connect">連接 Google Drive</button></div>';
+        '<div class="settings-row sync-actions">' +
+        '<button class="btn sm" data-sync="drive-pull">立即同步</button>' +
+        '<button class="btn sm ghost" data-sync="gh-disconnect">中斷連接</button></div>';
+      html += '<div class="settings-row sync-note"><p class="muted tiny">' +
+        "開 App、改資料、返回 App 都會自動同步，唔使登入。第二部裝置：喺嗰邊貼返同一條 token 就得。" +
+        (syncStatus === "needsAuth" ? "<br><strong>Token 已失效或被刪除，請中斷連接後貼一條新嘅。</strong>" : "") +
+        "</p></div>";
+    } else if (provider === "drive") {
+      html += '<div class="settings-row"><span class="settings-row-label">已連接 Google Drive</span></div>' +
+        '<div class="settings-row"><label class="settings-row-label"><input type="checkbox" id="autoSyncToggle"' +
+        (autoOn ? " checked" : "") + " /> 自動同步</label></div>" +
+        '<div class="settings-row sync-actions">' +
+        '<button class="btn sm" data-sync="drive-pull">立即同步</button>' +
+        '<button class="btn sm ghost" data-sync="disconnect">中斷連接</button></div>' +
+        '<div class="settings-row sync-note"><p class="muted tiny">Google Drive 每隔大約一個鐘要重新登入。想唔使再登入，可以改用下面嘅 GitHub 同步。</p></div>';
     }
-    html += '<div class="settings-row" style="gap:8px;flex-wrap:wrap">' +
+
+    if (provider !== "github") {
+      html += '<div class="gh-setup">' +
+        '<p class="gh-setup-lead">用 GitHub 同步：設定一次，之後唔使再登入。</p>' +
+        '<ol class="gh-steps">' +
+        '<li><span>開 GitHub 建立 token（已幫你揀好權限）</span>' +
+        '<a class="btn sm" href="' + GH_TOKEN_URL + '" target="_blank" rel="noopener">開 GitHub</a></li>' +
+        "<li><span>「Expiration」揀 <strong>No expiration</strong>，拉到最底㩒 <strong>Generate token</strong>，再 copy 條 token</span></li>" +
+        '<li><span>返嚟貼喺度</span>' +
+        '<div class="gh-token-row"><input id="ghToken" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ghp_…" />' +
+        '<button class="btn" data-sync="gh-connect">連接</button></div></li>' +
+        "</ol>" +
+        '<p class="muted tiny">資料存喺你 GitHub 一個唔公開嘅 gist。條 token 只有 gist 權限，郁唔到你嘅 repo；唔好俾人睇到。</p>' +
+        "</div>";
+    }
+    html += "</div>";
+
+    html += '<div class="settings-group"><div class="settings-group-title">備份</div>' +
+      '<div class="settings-row sync-actions">' +
       '<button class="btn sm ghost" data-sync="export">匯出備份</button>' +
       '<button class="btn sm ghost" data-sync="import">匯入備份</button></div>';
     if (state.syncUpdatedAt) {
       html += '<div class="settings-row"><span class="settings-row-value">上次更新：' +
         new Date(state.syncUpdatedAt).toLocaleString("zh-HK") + "</span></div>";
     }
-    html += '<details class="advanced-sync" style="margin:0 16px 16px"><summary>進階／舊版同步</summary>' +
-      '<p class="muted tiny">舊版 Apps Script 手動拉取／推送。</p>' +
-      '<div class="field"><label>Apps Script URL</label><input id="cloudUrl" value="' +
-      escAttr(state.settings.cloudUrl || "") + '" placeholder="https://script.google.com/macros/s/..." /></div>' +
-      '<div class="field"><label>Token</label><input id="cloudToken" type="password" value="' +
-      escAttr(state.settings.cloudToken || "") + '" placeholder="SOLARA_TOKEN" /></div>' +
-      '<div class="row-actions">' +
-      '<button class="btn sm ghost" data-sync="pull">從雲端拉取</button>' +
-      '<button class="btn sm ghost" data-sync="push">推送到雲端</button></div></details>';
     html += '<input type="file" id="importFile" accept="application/json,.json" style="display:none" /></div>';
+
+    if (provider !== "drive") {
+      html += '<details class="advanced-sync" style="margin:0 0 18px"><summary>其他同步方式</summary>' +
+        '<p class="muted tiny">Google Drive：要自己喺 Google Cloud 開 OAuth Client ID，而且大約每個鐘要重新登入。</p>' +
+        '<div class="field"><label>OAuth Client ID</label><input id="googleClientId" value="' +
+        escAttr(state.settings.googleClientId || "") + '" placeholder="123456789.apps.googleusercontent.com" /></div>' +
+        '<div class="row-actions"><button class="btn sm ghost" data-sync="connect">連接 Google Drive</button></div>' +
+        '<p class="muted tiny" style="margin-top:14px">Apps Script（手動拉取／推送）</p>' +
+        '<div class="field"><label>Apps Script URL</label><input id="cloudUrl" value="' +
+        escAttr(state.settings.cloudUrl || "") + '" placeholder="https://script.google.com/macros/s/..." /></div>' +
+        '<div class="field"><label>Token</label><input id="cloudToken" type="password" value="' +
+        escAttr(state.settings.cloudToken || "") + '" placeholder="SOLARA_TOKEN" /></div>' +
+        '<div class="row-actions">' +
+        '<button class="btn sm ghost" data-sync="pull">從雲端拉取</button>' +
+        '<button class="btn sm ghost" data-sync="push">推送到雲端</button></div></details>';
+    }
     return html;
   }
 
@@ -5099,6 +5283,8 @@
       else if (mode === "push") cloudPush();
       else if (mode === "connect") connectGoogleDrive();
       else if (mode === "disconnect") disconnectGoogleDrive();
+      else if (mode === "gh-connect") connectGitHub();
+      else if (mode === "gh-disconnect") disconnectGitHub();
       else if (mode === "drive-pull") drivePush(); // 立即同步 = fetch+merge+push
       return;
     }
@@ -5221,6 +5407,16 @@
   });
 
   function bootSync() {
+    if (syncProvider() === "github") {
+      if (state.settings.autoSync === false) {
+        setSyncStatus("synced");
+      } else {
+        setSyncStatus("syncing");
+        autoDriveSync();
+        startAutoSyncLoop();
+      }
+      return;
+    }
     function start() {
       if (state.settings.googleClientId) initGoogleAuth();
       if (state.settings.googleConnected) {

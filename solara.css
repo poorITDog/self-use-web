@@ -5635,3 +5635,62 @@ details.advanced-sync { background: var(--fill); border: 0; border-radius: var(-
 .sun-dial-figure { max-width: 420px; margin: 0 auto; }
 .sun-dial-center { bottom: 12%; }
 .sun-dial-legend { max-width: 460px; margin-left: auto; margin-right: auto; }
+
+/* GitHub sync setup */
+.sync-actions { gap: 8px; flex-wrap: wrap; justify-content: flex-start; }
+.sync-note p { margin: 0; }
+.gh-setup { padding: 4px 16px 16px; border-top: 1px solid var(--line); }
+.gh-setup-lead { margin: 12px 0 10px; font-weight: 700; color: var(--ink); }
+.gh-steps {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  counter-reset: gh;
+  display: grid;
+  gap: 10px;
+}
+.gh-steps li {
+  counter-increment: gh;
+  position: relative;
+  padding: 12px 12px 12px 44px;
+  border-radius: var(--radius);
+  background: var(--fill);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 14px;
+  color: var(--text-soft);
+}
+.gh-steps li::before {
+  content: counter(gh);
+  position: absolute;
+  left: 12px;
+  top: 12px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 12px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+}
+.gh-steps li > span { flex: 1 1 180px; line-height: 1.5; }
+.gh-steps strong { color: var(--ink); }
+.gh-steps a.btn { text-decoration: none; }
+.gh-token-row { display: flex; gap: 8px; width: 100%; }
+.gh-token-row input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 16px;
+}
+.gh-token-row input:focus { outline: none; border-color: var(--ink); }

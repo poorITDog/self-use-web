@@ -1,4 +1,24 @@
-# Solara Google Drive 自動同步
+# Solara 雲端同步
+
+## 推薦：GitHub 同步（設定一次，之後唔使再登入）
+
+1. Solara → **設定** → **同步** → 㩒「開 GitHub」
+   （會打開 `github.com/settings/tokens/new`，已預先揀好 `gist` 權限）
+2. **Expiration** 揀 **No expiration** → 拉到最底㩒 **Generate token** → copy 條 token
+3. 返 Solara 貼上 → 㩒 **連接**
+
+完成。開 App、改資料、返回 App、網絡恢復，都會自動同步（同下面一樣嘅 fetch → merge → push 規則）。
+
+- 資料存喺你 GitHub 一個 **secret gist**（檔名 `solara-v1.json`），唔會公開列出。
+- Token 只存喺本機（`localStorage` key `solara-github`），**唔會**上傳到 gist。
+- Token 只有 `gist` 權限，郁唔到你嘅 repo。
+- 第二部裝置：喺嗰部 Solara 貼返同一條 token 即可，資料會自動還原。
+- iPhone 主畫面 App 同 Safari 嘅資料係分開嘅，記得喺主畫面 App 入面貼 token。
+- 唔想再用：設定 → 同步 → 中斷連接（gist 保留，可再連接）。想刪埋資料就去 github.com 刪個 gist。
+
+---
+
+## 其他方式：Google Drive（每大約一個鐘要重新登入）
 
 Solara 預設使用 **Google Identity Services (GIS)** + **Drive API `appDataFolder`** 自動同步整包本機資料（`localStorage` key: `solara-v1`）。
 
