@@ -560,6 +560,34 @@ export function walletCategoryBreakdown(sum) {
   }));
 }
 
+export function shiftMonthKey(ymKey, delta) {
+  const [y, m] = String(ymKey || "").split("-").map(Number);
+  if (!y || !m) return monthKeyOf(new Date());
+  const d = new Date(y, m - 1 + delta, 1);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+}
+
+/** 6-month wealth & savings series: 3 prior months + selected month + 2 projected months. */
+export function walletWealthSeries(s, ymKey) {
+  const ym = /^\d{4}-\d{2}$/.test(String(ymKey || "")) ? String(ymKey) : monthKeyOf(new Date());
+  const points = [];
+  for (let offset = -3; offset <= 2; offset++) {
+    const cur = shiftMonthKey(ym, offset);
+    const mNum = Number(cur.split("-")[1]);
+    const ms = walletMonthSummary(s, cur);
+    const sav = walletSavingsSummary(s, cur);
+    points.push({
+      ym: cur,
+      label: `${mNum}月`,
+      monthLeft: ms.monthLeft,
+      totalSavings: sav.totalSavings,
+      isCurrent: offset === 0,
+      isFuture: offset > 0,
+    });
+  }
+  return points;
+}
+
 export function syncContentWeight(s) {
   const n = s && s.habits ? s : normalizeState(s);
   return (n.habits.length || 0) + (n.checkins.length || 0) +

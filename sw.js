@@ -2,7 +2,7 @@
 // Network-first for the app's own files so updates land on the next open;
 // falls back to the cached copy when offline. Data lives in localStorage,
 // so caching the shell is all the home-screen app needs to open offline.
-var CACHE = "solara-shell-v8";
+var CACHE = "solara-shell-v10";
 var SHELL = [
   "./",
   "./index.html",

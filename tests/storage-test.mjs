@@ -38,6 +38,7 @@ import {
   walletSavingsSummary,
   walletDailyAllowance,
   walletCategoryBreakdown,
+  walletWealthSeries,
 } from "../solara-core.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -843,6 +844,25 @@ run("downward goal (e.g. body fat 22% -> 15%) and logs calculate progress and fi
   assert.equal(goalProgressPct(g), 100);
   assert.equal(maybeFinishGoal(g, 999), true);
   assert.equal(g.finishedAt, 999);
+});
+
+run("walletWealthSeries computes 6-month cumulative wealth with 2-month projection", () => {
+  const s = defaultState();
+  s.settings.walletBaseSavings = 10000;
+  s.settings.walletSavingsMonth = "2026-12";
+  s.walletRules = [
+    normalizeWalletRule({ id: "i1", kind: "income", title: "月薪", amount: 20000, freq: "monthly", startMonth: "2026-12" }),
+    normalizeWalletRule({ id: "e1", kind: "expense", title: "租金", amount: 12000, freq: "monthly", startMonth: "2026-12" }),
+  ];
+  const pts = walletWealthSeries(s, "2026-12");
+  assert.equal(pts.length, 6);
+  assert.equal(pts[3].ym, "2026-12");
+  assert.equal(pts[3].isCurrent, true);
+  assert.equal(pts[3].totalSavings, 18000);
+  assert.equal(pts[4].ym, "2027-01");
+  assert.equal(pts[4].isFuture, true);
+  assert.equal(pts[4].totalSavings, 26000);
+  assert.equal(pts[5].totalSavings, 34000);
 });
 
 console.log("\n" + passed + " passed, " + failed + " failed");

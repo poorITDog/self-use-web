@@ -28,6 +28,7 @@
     habitDetailId: "",
     habitDetailMonth: startOfMonth(new Date()),
     habitsPanel: "today",
+    progressPanel: "board",
     diaryDate: dateKey(new Date()),
     countdownUnit: "days",
     tasksDoneOpen: false,
@@ -628,24 +629,22 @@
     }
   };
 
-  var SYNC_CLOUD_SVG = '<svg class="sync-cloud-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>';
+  var SYNC_CLOUD_SVG = '<svg class="sync-cloud-ico" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>';
 
   function syncChipTitle() {
-    if (!syncConnected()) return "雲端同步未連接，點一下前往設定";
-    if (syncStatus === "needsAuth") return "登入已過期，點一下重新同步";
-    return "點一下立即同步：" + syncStatusLabel();
+    return "雲端同步狀態：" + syncStatusLabel();
   }
 
   function syncChipInnerHtml() {
-    return SYNC_CLOUD_SVG + '<span class="sync-dot" aria-hidden="true"></span>';
+    return SYNC_CLOUD_SVG;
   }
 
   function renderSyncChip() {
     var el = document.getElementById("syncChip");
     if (!el) return;
-    el.className = "icon-btn sync-chip sync-chip-icon sync-" + syncStatus;
+    el.className = "sync-chip sync-chip-icon sync-" + syncStatus;
     el.setAttribute("title", syncChipTitle());
-    el.setAttribute("aria-label", "雲端同步狀態：" + syncStatusLabel());
+    el.setAttribute("aria-label", syncChipTitle());
     el.innerHTML = syncChipInnerHtml();
   }
 
@@ -1988,7 +1987,7 @@
     document.getElementById("qaHabit").onclick = function () { closeModal(); openHabitEditor(); };
     document.getElementById("qaTask").onclick = function () {
       closeModal();
-      setView("tasks");
+      setView("habits");
       openTaskEditor();
     };
     document.getElementById("qaEvent").onclick = function () {
@@ -2002,13 +2001,14 @@
     };
     document.getElementById("qaGoal").onclick = function () {
       closeModal();
-      ui.habitsPanel = "goals";
-      setView("habits");
+      ui.progressPanel = "goals";
+      setView("progress");
       openGoalEditor("short");
     };
     document.getElementById("qaCountdown").onclick = function () {
       closeModal();
-      setView("countdown");
+      ui.calMode = "countdown";
+      setView("calendar");
       openCountdownEditor();
     };
     document.getElementById("qaWallet").onclick = function () {
@@ -2118,7 +2118,8 @@
   }
 
   var VIEW_TITLES = {
-    habits: "習慣",
+    habits: "今日",
+    progress: "進度",
     tasks: "待辦",
     diary: "日記",
     calendar: "日曆",
@@ -2130,7 +2131,7 @@
 
   function appBarActionHtml(view) {
     if (view === "diary") {
-      return '<button type="button" class="btn sm soft" data-nav="habits">返回習慣</button>';
+      return '<button type="button" class="btn sm soft" data-nav="habits">返回今日</button>';
     }
     if (view === "habits") {
       // Soft Organic chip; mood glyph when already logged so diary stays one tap.
@@ -2140,11 +2141,15 @@
       var diaryLabel = diaryMood
         ? '<span class="diary-mood-glyph" aria-hidden="true">' + moodEmoji(diaryMood) + "</span>"
         : "今日日記";
-      var addAct = ui.habitsPanel === "goals" ? "add-goal-short" : "add-habit";
-      var addLabel = ui.habitsPanel === "goals" ? "新增目標" : "新增習慣";
       return '<button type="button" class="btn sm soft diary-app-btn" data-open-diary="' + diaryKey +
         '" aria-label="今日日記" title="今日日記">' + diaryLabel + "</button>" +
-        '<button type="button" class="icon-btn" data-action="' + addAct + '" aria-label="' + addLabel + '">' +
+        '<button type="button" class="icon-btn" data-action="add-habit" aria-label="新增習慣">' +
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></button>';
+    }
+    if (view === "progress") {
+      var pAct = ui.progressPanel === "goals" ? "add-goal-short" : "add-habit";
+      var pLabel = ui.progressPanel === "goals" ? "新增目標" : "新增習慣";
+      return '<button type="button" class="icon-btn" data-action="' + pAct + '" aria-label="' + pLabel + '">' +
         '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></button>';
     }
     if (view === "tasks") {
@@ -2153,6 +2158,9 @@
     }
     if (view === "calendar" && ui.calMode === "timetable") {
       return '<button type="button" class="btn sm soft" data-action="add-block">+ 時段</button>';
+    }
+    if (view === "calendar" && ui.calMode === "countdown") {
+      return '<button type="button" class="btn sm soft" data-action="add-countdown">+ 倒數</button>';
     }
     if (view === "calendar") {
       return '<button type="button" class="btn sm soft" data-action="add-event">+ 行程</button>';
@@ -2165,12 +2173,10 @@
         '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></button>';
     }
     if (view === "settings") {
-      return '<button type="button" class="btn sm soft" data-nav="' + escAttr(ui.lastMainView || "habits") + '">返回</button>';
+      return "";
     }
     return "";
   }
-
-  var SETTINGS_GEAR_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>';
 
   function renderAppBar() {
     var view = ui.view;
@@ -2188,14 +2194,10 @@
     }
     html += '</div><div class="app-bar-actions">' + appBarActionHtml(view);
     if (view !== "diary") {
-      html += '<button type="button" class="icon-btn sync-chip sync-chip-icon sync-' + syncStatus +
-        '" id="syncChip" data-sync="drive-pull" title="' + escAttr(syncChipTitle()) +
-        '" aria-label="雲端同步狀態：' + escAttr(syncStatusLabel()) +
-        '">' + syncChipInnerHtml() + "</button>";
-    }
-    if (view !== "diary" && view !== "settings") {
-      html += '<button type="button" class="icon-btn settings-gear-btn" data-nav="settings" aria-label="設定" title="設定">' +
-        SETTINGS_GEAR_SVG + "</button>";
+      html += '<span class="sync-chip sync-chip-icon sync-' + syncStatus +
+        '" id="syncChip" role="status" title="' + escAttr(syncChipTitle()) +
+        '" aria-label="' + escAttr(syncChipTitle()) + '">' +
+        syncChipInnerHtml() + "</span>";
     }
     html += "</div>";
     var bar = document.getElementById("appBar");
@@ -2528,20 +2530,20 @@
     if (compact) {
       // Check-in rows: one quiet chip — no nested progress card (avoids sticky clutter).
       var g0 = gs[0];
-      var pct0 = Math.min(100, Math.round((Number(g0.current) / Math.max(1, Number(g0.target))) * 100));
+      var pct0 = goalProgressPct(g0);
       return '<span class="habit-goal-chip" style="--hcolor:' + escAttr(goalAccentColor(g0, habit)) + '">' +
         '<span class="goal-habit-dot" aria-hidden="true"></span>' +
         esc(g0.title) + " · " + pct0 + "%</span>";
     }
     var html = '<div class="habit-goal-badges">';
     gs.slice(0, 2).forEach(function (g) {
-      var pct = Math.min(100, Math.round((Number(g.current) / Math.max(1, Number(g.target))) * 100));
+      var pct = goalProgressPct(g);
       var unit = goalUnitLabel(g);
       var start = startedLabel(g);
       html += '<div class="habit-goal-badge" style="--hcolor:' + escAttr(goalAccentColor(g, habit)) + '">' +
         '<span class="habit-goal-badge-title"><span class="goal-habit-dot" aria-hidden="true"></span>目標 · ' +
         esc(g.title) + "</span>" +
-        '<span class="muted tiny">' + g.current + "/" + g.target +
+        '<span class="muted tiny">' + g.current + (g.direction === "down" ? " → " : " / ") + g.target +
         (unit ? " " + unit : "") + " · " + pct + "%" +
         (start ? " · " + start : "") + "</span>" +
         '<div class="progress-bar-slim"><i style="width:' + pct + '%"></i></div></div>';
@@ -2667,9 +2669,7 @@
     var mode = state.settings.habitsBoardMode || "month";
     var html = '<div class="habits-board">';
     html += '<div class="habits-board-toolbar">' +
-      '<div class="habits-board-title-row">' +
-      '<button type="button" class="btn sm soft" data-habits-panel="today">今天</button>' +
-      '<span class="section-title">儀表板</span></div>' +
+      '<span class="section-title">習慣紀錄</span>' +
       '<div class="seg seg-inline">' +
       '<button type="button" data-habits-board-mode="month" class="' + (mode === "month" ? "on" : "") + '">每月</button>' +
       '<button type="button" data-habits-board-mode="week" class="' + (mode === "week" ? "on" : "") + '">每週</button>' +
@@ -2847,10 +2847,6 @@
       '<div class="detail-stat"><div class="label">本月額外</div><div class="value">' + monthExtraDays(habit) + " 日</div></div>" +
       '<div class="detail-stat"><div class="label">' + stat.label + '</div><div class="value">' + stat.value + "</div></div>" +
       "</div>" +
-      '<div class="habit-detail-quick-actions" role="group" aria-label="習慣操作">' +
-      '<button type="button" class="btn sm" data-edit-habit="' + habit.id + '">編輯</button>' +
-      '<button type="button" class="btn sm ghost" data-archive-habit="' + habit.id + '">封存</button>' +
-      '<button type="button" class="btn sm ghost" id="hdCloseTop">關閉</button></div>' +
       '<div class="habit-cal-nav">' +
       '<button type="button" class="btn sm ghost" data-hdetail-cal="prev" aria-label="上個月">‹</button>' +
       '<span class="muted cal-month-label">' + ym.getFullYear() + " 年 " + (ym.getMonth() + 1) + " 月</span>" +
@@ -2863,14 +2859,14 @@
         '<button type="button" class="btn sm" data-nav-jump="settings-goals">管理目標</button></div>' +
         '<div class="habit-linked-goals">';
       linkedGoals.forEach(function (g) {
-        var pct = Math.min(100, Math.round((Number(g.current) / Math.max(1, Number(g.target))) * 100));
+        var pct = goalProgressPct(g);
         var unit = goalUnitLabel(g);
         html += '<button type="button" class="habit-linked-goal" style="--hcolor:' +
-          escAttr(goalAccentColor(g, habit)) + '" data-edit-goal="' + g.id + '">' +
+          escAttr(goalAccentColor(g, habit)) + '" data-goal-chart="' + g.id + '">' +
           '<strong><span class="goal-habit-dot" aria-hidden="true"></span> ' + esc(g.title) + "</strong>" +
           ' <span class="goal-type-badge type-' + escAttr(g.goalType || "general") + '">' +
           goalTypeLabel(g.goalType) + (isGoalFinished(g) ? " · 成就" : "") + "</span>" +
-          '<span class="muted tiny">' + g.current + " / " + g.target +
+          '<span class="muted tiny">' + g.current + (g.direction === "down" ? " → " : " / ") + g.target +
           (unit ? " " + esc(unit) : "") + " · " + pct + "%</span>" +
           goalMetaChipsHtml(g) +
           (g.outcome ? '<span class="tiny">' + esc(g.outcome) + "</span>" : "") +
@@ -2879,16 +2875,15 @@
       });
       html += "</div>";
     }
-    html += '<div class="row-actions habit-detail-footer">' +
-      '<button class="btn" data-edit-habit="' + habit.id + '">編輯</button>' +
-      '<button class="btn ghost" data-archive-habit="' + habit.id + '">封存</button>' +
-      '<button class="btn warn" data-delete-habit="' + habit.id + '">永久刪除</button>' +
-      '<button class="btn ghost" id="hdClose">關閉</button></div></div>';
+    html += '<div class="habit-detail-footer">' +
+      '<div class="habit-detail-footer-primary">' +
+      '<button type="button" class="btn" data-edit-habit="' + habit.id + '">編輯習慣</button>' +
+      '<button type="button" class="btn soft" data-archive-habit="' + habit.id + '">封存習慣</button>' +
+      "</div>" +
+      '<button type="button" class="btn habit-detail-del" data-delete-habit="' + habit.id + '">永久刪除習慣</button>' +
+      "</div></div>";
     openModal(html);
     document.getElementById("hdBack").onclick = closeModal;
-    document.getElementById("hdClose").onclick = closeModal;
-    var hdCloseTop = document.getElementById("hdCloseTop");
-    if (hdCloseTop) hdCloseTop.onclick = closeModal;
   }
 
   // Permanently remove habit and related check-ins / links.
@@ -3117,41 +3112,100 @@
       "</section>";
   }
 
-  function habitsTopSegHtml(panel) {
-    return '<div class="seg habits-top-seg" role="tablist" aria-label="習慣與目標檢視">' +
-      '<button type="button" role="tab" aria-selected="' + (panel === "today" ? "true" : "false") +
-      '" class="' + (panel === "today" ? "on" : "") + '" data-habits-panel="today">今天</button>' +
-      '<button type="button" role="tab" aria-selected="' + (panel === "board" ? "true" : "false") +
-      '" class="' + (panel === "board" ? "on" : "") + '" data-habits-panel="board">儀表板</button>' +
-      '<button type="button" role="tab" aria-selected="' + (panel === "goals" ? "true" : "false") +
-      '" class="' + (panel === "goals" ? "on" : "") + '" data-habits-panel="goals">目標進度</button>' +
-      "</div>";
+  function todayEventsSectionHtml(key) {
+    var evs = (state.events || []).filter(function (ev) {
+      return eventOccursOn(ev, key);
+    }).sort(function (a, b) {
+      if (a.allDay !== b.allDay) return a.allDay ? -1 : 1;
+      return String(a.start || "").localeCompare(String(b.start || ""));
+    });
+    if (!evs.length) return "";
+    var html = '<section class="today-sub-section" aria-label="今日行程">' +
+      '<div class="today-sub-head"><span class="section-title">今日行程 (' + evs.length + ')</span>' +
+      '<button type="button" class="today-sub-add" data-action="add-event">+ 行程</button></div>' +
+      '<div class="today-events-card">';
+    evs.forEach(function (ev) {
+      var timeText = ev.allDay ? "全日" : ((ev.start || "") + (ev.end ? "–" + ev.end : ""));
+      html += '<button type="button" class="today-event-row" data-edit-event="' + escAttr(ev.id) + '">' +
+        '<span class="today-event-dot" style="--evcolor:' + escAttr(ev.color || colors()[0]) + '"></span>' +
+        '<span class="today-event-title">' + esc(ev.title) + "</span>" +
+        (timeText ? '<span class="today-event-time">' + esc(timeText) + "</span>" : "") +
+        "</button>";
+    });
+    html += "</div></section>";
+    return html;
+  }
+
+  function todayTasksSectionHtml() {
+    var tasks = state.tasks || [];
+    var open = sortOpenTasks(tasks.filter(function (t) { return t && !t.done; }));
+    var done = sortDoneTasks(tasks.filter(function (t) { return t && t.done; }));
+    var html = '<section class="today-sub-section" aria-label="待辦事項">' +
+      '<div class="today-sub-head"><span class="section-title">待辦' + (open.length ? " (" + open.length + ")" : "") + '</span>' +
+      '<button type="button" class="today-sub-add" data-action="add-task">+ 待辦</button></div>';
+    if (!open.length && !done.length) {
+      html += '<button type="button" class="today-tasks-empty" data-action="add-task">+ 新增一次性待辦（做完打勾即清）</button>';
+    } else {
+      if (open.length) {
+        html += '<div class="task-group">';
+        open.forEach(function (t) { html += taskRowHtml(t); });
+        html += "</div>";
+      } else {
+        html += '<div class="today-tasks-empty" style="cursor:default">今日待辦已清空 ✓</div>';
+      }
+      if (done.length) {
+        var expanded = !!ui.tasksDoneOpen;
+        html += '<button type="button" class="tasks-done-toggle" data-tasks-done-toggle="1" aria-expanded="' +
+          (expanded ? "true" : "false") + '" style="margin-top:10px">' +
+          '<span class="chev" aria-hidden="true">›</span>已完成 (' + done.length + ")</button>" +
+          '<div class="tasks-done-list' + (expanded ? "" : " is-collapsed") + '">';
+        done.forEach(function (t) { html += taskRowHtml(t); });
+        html += "</div>";
+      }
+    }
+    html += "</section>";
+    return html;
   }
 
   function renderHabits() {
     var key = todayKey();
     var todayHabits = state.habits.filter(function (h) { return !h.archived && habitDueOn(h, key); });
     var active = state.habits.filter(function (h) { return !h.archived; });
-    var panel = ui.habitsPanel === "board" || ui.habitsPanel === "goals" ? ui.habitsPanel : "today";
-    var html = habitsTopSegHtml(panel);
-    if (panel === "goals") {
-      html += '<div class="habits-goals-panel">' + renderGoalsPanel() + "</div>";
-    } else if (panel === "board") {
-      if (!active.length) {
-        html += emptyHabitsHtml();
-      } else {
-        html += weekSummaryHtml(panel) + habitBoardHtml(active);
-      }
-    } else if (!active.length) {
-      html += weekSummaryHtml(panel) + emptyHabitsHtml();
-    } else {
-      // Today: act first (dial → list), reflect after (week summary).
+    var html = "";
+    if (active.length) {
       html += sunDialHtml(todayHabits);
       html += todayStripHtml(todayHabits);
-      html += todayCheckinHtml(todayHabits);
-      html += weekSummaryHtml(panel);
     }
+    html += todayEventsSectionHtml(key);
+    html += todayTasksSectionHtml();
+    if (!active.length) {
+      html += emptyHabitsHtml();
+    } else {
+      html += todayCheckinHtml(todayHabits);
+    }
+    html += weekSummaryHtml("today");
     document.getElementById("view-habits").innerHTML = html;
+  }
+
+  function renderProgress() {
+    var root = document.getElementById("view-progress");
+    if (!root) return;
+    var panel = ui.progressPanel === "goals" ? "goals" : "board";
+    var active = state.habits.filter(function (h) { return !h.archived; });
+    var html = '<div class="seg progress-top-seg" role="tablist" aria-label="進度檢視">' +
+      '<button type="button" role="tab" aria-selected="' + (panel === "board" ? "true" : "false") +
+      '" class="' + (panel === "board" ? "on" : "") + '" data-progress-panel="board">習慣儀表板</button>' +
+      '<button type="button" role="tab" aria-selected="' + (panel === "goals" ? "true" : "false") +
+      '" class="' + (panel === "goals" ? "on" : "") + '" data-progress-panel="goals">目標折線圖</button>' +
+      "</div>";
+    if (panel === "goals") {
+      html += '<div class="habits-goals-panel">' + renderGoalsPanel() + "</div>";
+    } else if (!active.length) {
+      html += emptyHabitsHtml();
+    } else {
+      html += habitBoardHtml(active);
+    }
+    root.innerHTML = html;
   }
 
   function renderDiary() {
@@ -3504,35 +3558,22 @@
       return String(a.start).localeCompare(String(b.start));
     });
     if (!flow.length) {
-      return '<div class="empty compact" style="padding:20px">當日沒有行程</div>';
+      return '<div class="empty compact" style="padding:16px">當日沒有行程</div>';
     }
-    var startHour = 6;
-    var endHour = 23;
-    var pxPerMin = 1.2;
-    var totalH = (endHour - startHour) * 60 * pxPerMin;
-    var html = '<div class="timeline-flow" style="height:' + Math.max(200, totalH + 24) + 'px">';
-    html += '<div class="timeline-gutter">';
-    for (var h = startHour; h <= endHour; h++) {
-      var top = (h - startHour) * 60 * pxPerMin;
-      html += '<div class="timeline-hour" style="top:' + top + 'px">' + pad(h) + ":00</div>";
-    }
-    html += "</div>";
+    var html = '<div class="timeline-agenda">';
     flow.forEach(function (item) {
-      var mins = timeToMinutes(item.start);
-      var top = Math.max(0, (mins - startHour * 60) * pxPerMin);
-      var dur = item.allDay ? 30 : (item.end ? Math.max(30, timeToMinutes(item.end) - mins) : 45);
-      // Keep enough height for padded title text (Organic: text must not kiss edges).
-      var height = Math.max(48, dur * pxPerMin);
-      var shortCls = height < 64 ? " is-short" : "";
+      var timeLabel = item.allDay ? "全天" : (esc(item.start) + (item.end ? "–" + esc(item.end) : ""));
       var kindLabel = item.kind === "habit"
         ? (item.done ? "習慣 · 已完成" : "習慣 · 未完成")
         : (item.kind === "event"
-          ? ("行程 · " + (item.allDay ? "全天" : esc(item.start) + (item.end ? "–" + esc(item.end) : "")) +
-            (item.repeatLabel ? " · " + item.repeatLabel : ""))
-          : (esc(item.start) + (item.end ? "–" + esc(item.end) : "")));
-      html += '<div class="timeline-block' + shortCls + '" style="top:' + top + "px;height:" + height +
-        "px;background:" + item.color + '"><span class="timeline-block-title">' + esc(item.title) +
-        '</span><div class="tiny">' + kindLabel +
+          ? ("行程" + (item.repeatLabel ? " · " + item.repeatLabel : ""))
+          : "時間區塊");
+      html += '<div class="timeline-agenda-row" style="--agcolor:' + escAttr(item.color || colors()[0]) + '">' +
+        '<span class="timeline-agenda-time">' + timeLabel + "</span>" +
+        '<span class="timeline-agenda-bar" aria-hidden="true"></span>' +
+        '<div class="timeline-agenda-body">' +
+        '<strong class="timeline-agenda-title">' + esc(item.title) + "</strong>" +
+        '<span class="timeline-agenda-meta">' + kindLabel + "</span>" +
         "</div></div>";
     });
     html += "</div>";
@@ -3559,19 +3600,20 @@
         if (slots <= 0) return;
         slots--;
         var rep = eventRepeatLabel(ev.repeat);
-        html += '<div class="cal-week-item" style="background:' + (ev.color || colors()[0]) + '">' +
+        var evCol = ev.color || colors()[0];
+        html += '<div class="cal-week-item" style="background:' + evCol + ";color:" + inkOn(evCol) + '">' +
           esc(ev.title) + (rep ? " ·" : "") + "</div>";
       });
       blocksForDate(key).slice(0, 2).forEach(function (b) {
         if (slots <= 0) return;
         slots--;
-        html += '<div class="cal-week-item" style="background:' + b.color + '">' + esc(b.title) + "</div>";
+        html += '<div class="cal-week-item" style="background:' + b.color + ";color:" + inkOn(b.color) + '">' + esc(b.title) + "</div>";
       });
       if (state.settings.calShowHabits !== false) {
         var due = state.habits.filter(function (h) { return !h.archived && habitDueOn(h, key); });
         due.slice(0, slots).forEach(function (h) {
           var done = isHabitDone(h, key);
-          html += '<div class="cal-week-item" style="background:' + h.color + ";opacity:" + (done ? "1" : "0.55") + '">' +
+          html += '<div class="cal-week-item" style="background:' + h.color + ";color:" + inkOn(h.color) + ";opacity:" + (done ? "1" : "0.78") + '">' +
             esc(h.name) + "</div>";
         });
       }
@@ -3587,23 +3629,30 @@
     var y = month.getFullYear();
     var m = month.getMonth();
     var html = "";
-    if (ui.calMode !== "timetable") {
+    if (ui.calMode !== "timetable" && ui.calMode !== "countdown") {
       html += '<div class="cal-toolbar">' +
         '<button class="btn sm ghost icon-only" data-cal="prev" aria-label="上個月">‹</button>' +
         '<h2>' + y + " 年 " + (m + 1) + " 月</h2>" +
         '<button class="btn sm ghost icon-only" data-cal="next" aria-label="下個月">›</button></div>';
     }
 
-    html += '<div class="seg seg-3"><button type="button" data-cal-mode="month" class="' +
+    html += '<div class="seg seg-4"><button type="button" data-cal-mode="month" class="' +
       (ui.calMode === "month" ? "on" : "") + '">月</button><button type="button" data-cal-mode="week" class="' +
       (ui.calMode === "week" ? "on" : "") + '">週</button><button type="button" data-cal-mode="timetable" class="' +
-      (ui.calMode === "timetable" ? "on" : "") + '">時間表</button></div>';
-    if (ui.calMode !== "timetable") {
+      (ui.calMode === "timetable" ? "on" : "") + '">時間表</button><button type="button" data-cal-mode="countdown" class="' +
+      (ui.calMode === "countdown" ? "on" : "") + '">倒數</button></div>';
+    if (ui.calMode !== "timetable" && ui.calMode !== "countdown") {
       html += '<p class="tiny muted cal-page-hint">日曆專頁：查看達成、行程與習慣。日記請按當日「日記」。</p>';
     }
 
     if (ui.calMode === "timetable") {
       html += renderTimetablePanel();
+      document.getElementById("view-calendar").innerHTML = html;
+      return;
+    }
+
+    if (ui.calMode === "countdown") {
+      html += renderCountdownPanel();
       document.getElementById("view-calendar").innerHTML = html;
       return;
     }
@@ -4123,7 +4172,9 @@
     var offset = circ * (1 - elapsed);
     var mm = Math.floor(remain / 60000);
     var ss = Math.floor((remain % 60000) / 1000);
-    var modeLabel = ui.focus.mode === "focus" ? "專注中" : "休息中";
+    var modeLabel = ui.focus.running
+      ? (ui.focus.mode === "focus" ? "專注中" : "休息中")
+      : (ui.focus.mode === "focus" ? "準備專注" : "準備休息");
     var presets = [25, 15, 5];
     var curMin = Number(state.settings.focusMin || 25);
     var html = '<div class="seg focus-presets">';
@@ -4650,7 +4701,7 @@
       ' <span class="goal-type-badge type-' + escAttr(g.goalType || "general") + '">' +
       goalTypeLabel(g.goalType) + "</span></span>" +
       '<span class="settings-row-value">' + g.current + (g.direction === "down" ? " → " : " / ") + g.target +
-      (unit ? " " + esc(unit) : "") + " · " + pct + "%</span></div>" +
+      (unit ? " " + esc(unit) : "") + "</span></div>" +
       (g.outcome ? '<div class="tiny goal-outcome-preview">成果：' + esc(g.outcome) + "</div>" : "") +
       (g.dueAt ? '<div class="tiny">期限 ' + dateKey(g.dueAt) + "</div>" : "") +
       goalMetaChipsHtml(g) +
@@ -5600,6 +5651,237 @@
     });
   }
 
+  function shiftMonthKey(ymKey, delta) {
+    var p = String(ymKey || "").split("-").map(Number);
+    if (!p[0] || !p[1]) return monthKeyOf(new Date());
+    var d = new Date(p[0], p[1] - 1 + delta, 1);
+    return d.getFullYear() + "-" + pad(d.getMonth() + 1);
+  }
+
+  function walletWealthSeries(s, ymKey) {
+    var ym = /^\d{4}-\d{2}$/.test(String(ymKey || "")) ? String(ymKey) : monthKeyOf(new Date());
+    var points = [];
+    for (var offset = -3; offset <= 2; offset++) {
+      var cur = shiftMonthKey(ym, offset);
+      var mNum = Number(cur.split("-")[1]);
+      var ms = walletMonthSummary(s, cur);
+      var sav = walletSavingsSummary(s, cur);
+      points.push({
+        ym: cur,
+        label: mNum + "月",
+        monthLeft: ms.monthLeft,
+        totalSavings: sav.totalSavings,
+        isCurrent: offset === 0,
+        isFuture: offset > 0
+      });
+    }
+    return points;
+  }
+
+  function fmtCompactMoney(val) {
+    var n = Number(val) || 0;
+    var sign = n < 0 ? "-" : "";
+    var abs = Math.abs(n);
+    if (abs >= 1000000) return sign + (Math.round(abs / 100000) / 10) + "M";
+    if (abs >= 10000) return sign + (Math.round(abs / 100) / 10) + "k";
+    if (abs >= 1000) return sign + (Math.round(abs / 100) / 10) + "k";
+    return sign + String(Math.round(abs));
+  }
+
+  function niceAxisBounds(minVal, maxVal) {
+    var lo = minVal;
+    var hi = maxVal;
+    if (lo === hi) {
+      lo -= 1000;
+      hi += 1000;
+    }
+    var rawSpan = hi - lo;
+    var mag = Math.pow(10, Math.floor(Math.log(Math.max(1, rawSpan / 2)) / Math.LN10));
+    var step = Math.ceil((rawSpan / 2) / mag) * mag;
+    if (step <= 0) step = 1000;
+    var niceMin = Math.floor(lo / step) * step;
+    var niceMax = Math.ceil(hi / step) * step;
+    if (niceMax === niceMin) niceMax = niceMin + step;
+    var mid = (niceMin < 0 && niceMax > 0) ? 0 : roundMoney((niceMin + niceMax) / 2);
+    return { min: niceMin, max: niceMax, mid: mid };
+  }
+
+  function walletWealthChartHtml(s, ymKey) {
+    var pts = walletWealthSeries(s, ymKey);
+    if (!pts.length) return "";
+    var w = 340;
+    var h = 164;
+    var padL = 44;
+    var padR = 22;
+    var padT = 26;
+    var padB = 26;
+    var plotW = w - padL - padR;
+    var plotH = h - padT - padB;
+
+    var vals = pts.map(function (p) { return p.totalSavings; });
+    var bounds = niceAxisBounds(Math.min.apply(null, vals), Math.max.apply(null, vals));
+    var minV = bounds.min;
+    var maxV = bounds.max;
+
+    function xAt(i) {
+      return padL + (i / Math.max(1, pts.length - 1)) * plotW;
+    }
+    function yAt(v) {
+      var frac = (v - minV) / Math.max(0.0001, maxV - minV);
+      return padT + (1 - frac) * plotH;
+    }
+
+    var coords = pts.map(function (p, i) {
+      return { x: xAt(i), y: yAt(p.totalSavings), p: p };
+    });
+    var curIdx = 3; // offset === 0
+    var actualCoords = coords.slice(0, curIdx + 1);
+    var futureCoords = coords.slice(curIdx);
+    var actualLine = actualCoords.map(function (c) { return c.x.toFixed(1) + "," + c.y.toFixed(1); }).join(" ");
+    var futureLine = futureCoords.map(function (c) { return c.x.toFixed(1) + "," + c.y.toFixed(1); }).join(" ");
+    var areaStr = actualCoords[0].x.toFixed(1) + "," + (padT + plotH).toFixed(1) + " " +
+      actualLine + " " + actualCoords[actualCoords.length - 1].x.toFixed(1) + "," + (padT + plotH).toFixed(1);
+
+    var curVal = pts[curIdx].totalSavings;
+    var startVal = pts[0].totalSavings;
+    var endVal = pts[pts.length - 1].totalSavings;
+    var delta = roundMoney(curVal - startVal);
+    var strokeColor = curVal < 0 ? "var(--danger)" : "var(--leaf)";
+
+    var svg = '<section class="wallet-wealth-card" aria-label="儲蓄與資產趨勢圖">' +
+      '<div class="wallet-wealth-head">' +
+      '<div><span class="section-title">儲蓄與資產趨勢</span>' +
+      '<div class="tiny muted">實線實際 · 虛線推算</div></div>' +
+      '<span class="wallet-wealth-delta ' + (delta < 0 ? "neg" : (delta > 0 ? "pos" : "")) + '">近 4 月 ' +
+      fmtMoney(delta, { signed: true }) + "</span></div>" +
+      '<svg class="goal-chart-svg wallet-wealth-svg" viewBox="0 0 ' + w + " " + h + '" role="img" aria-label="儲蓄趨勢折線圖">' +
+      '<defs><linearGradient id="wwGrad" x1="0" y1="0" x2="0" y2="1">' +
+      '<stop offset="0%" stop-color="' + strokeColor + '" stop-opacity="0.24"/>' +
+      '<stop offset="100%" stop-color="' + strokeColor + '" stop-opacity="0.02"/>' +
+      "</linearGradient></defs>";
+
+    [bounds.max, bounds.mid, bounds.min].forEach(function (yv) {
+      var yy = yAt(yv);
+      svg += '<line class="gc-grid' + (yv === 0 ? " gc-zero" : "") + '" x1="' + padL + '" y1="' + yy.toFixed(1) +
+        '" x2="' + (w - padR) + '" y2="' + yy.toFixed(1) + '"/>' +
+        '<text class="gc-axis" x="' + (padL - 6) + '" y="' + (yy + 3.5).toFixed(1) +
+        '" text-anchor="end">' + esc(fmtCompactMoney(yv)) + "</text>";
+    });
+
+    svg += '<polygon points="' + areaStr + '" fill="url(#wwGrad)"/>' +
+      '<polyline class="gc-line" points="' + actualLine + '" stroke="' + strokeColor + '"/>' +
+      '<polyline class="gc-line ww-future-line" points="' + futureLine + '" stroke="' + strokeColor + '"/>';
+
+    coords.forEach(function (c) {
+      if (c.p.isCurrent) {
+        svg += '<circle cx="' + c.x.toFixed(1) + '" cy="' + c.y.toFixed(1) +
+          '" r="8" fill="' + strokeColor + '" opacity="0.22"/>';
+      }
+      svg += '<circle class="gc-dot' + (c.p.isFuture ? " ww-future-dot" : "") + '" cx="' + c.x.toFixed(1) +
+        '" cy="' + c.y.toFixed(1) + '" r="' + (c.p.isCurrent ? 4.5 : 3) +
+        '" fill="' + (c.p.isFuture ? "var(--paper)" : strokeColor) +
+        '" stroke="' + (c.p.isFuture ? strokeColor : "var(--paper)") + '"><title>' +
+        esc(c.p.ym + ": " + fmtMoney(c.p.totalSavings) + " (當月 " + fmtMoney(c.p.monthLeft, { signed: true }) + ")") +
+        "</title></circle>";
+      svg += '<text class="gc-axis' + (c.p.isCurrent ? " ww-axis-now" : "") + '" x="' + c.x.toFixed(1) +
+        '" y="' + (h - 6) + '" text-anchor="middle">' + esc(c.p.label) + "</text>";
+    });
+
+    // Current & projected value callouts placed cleanly above dots (never crossing rising line)
+    var curC = coords[curIdx];
+    var curLabelY = Math.max(14, curC.y - 11);
+    svg += '<text class="gc-val-label" x="' + curC.x.toFixed(1) + '" y="' + curLabelY.toFixed(1) +
+      '" text-anchor="middle" fill="' + strokeColor + '">' + esc(fmtCompactMoney(curVal)) + "</text>";
+
+    var endC = coords[coords.length - 1];
+    if (endVal !== curVal) {
+      var endLabelY = Math.max(14, endC.y - 10);
+      svg += '<text class="gc-axis" x="' + endC.x.toFixed(1) + '" y="' + endLabelY.toFixed(1) +
+        '" text-anchor="end">' + esc(fmtCompactMoney(endVal)) + "</text>";
+    }
+
+    svg += "</svg></section>";
+    return svg;
+  }
+
+  function walletExpensePieHtml(sum) {
+    if (!sum || !(sum.totalSpent > 0)) return "";
+    var map = {};
+    (sum.ruleBreakdown || []).forEach(function (item) {
+      if (!item || !item.rule || item.rule.kind === "income" || !(item.monthTotal > 0)) return;
+      var cat = item.rule.category || "固定開支";
+      map[cat] = roundMoney((map[cat] || 0) + item.monthTotal);
+    });
+    (sum.monthTransactions || []).forEach(function (tx) {
+      if (!tx || tx.kind === "income" || !(tx.amount > 0)) return;
+      var cat = tx.category || "其他";
+      map[cat] = roundMoney((map[cat] || 0) + tx.amount);
+    });
+    var palette = ["#1c2140", "#E8902A", "#2F9E7A", "#3E7BD6", "#8B6FD6", "#D4669A", "#C99A1E", "#3A9FBF"];
+    var rows = Object.keys(map).map(function (label) {
+      return { label: label, amount: map[label] };
+    }).sort(function (a, b) { return b.amount - a.amount; });
+    if (!rows.length) return "";
+    var total = sum.totalSpent;
+    // Largest-remainder rounding so category percentages always sum cleanly to 100%.
+    var exactPcts = rows.map(function (r) { return (r.amount / total) * 100; });
+    var floorPcts = exactPcts.map(function (p) { return Math.floor(p); });
+    var rem = 100 - floorPcts.reduce(function (a, b) { return a + b; }, 0);
+    var order = exactPcts.map(function (p, i) { return { i: i, frac: p - floorPcts[i] }; })
+      .sort(function (a, b) { return b.frac - a.frac; });
+    for (var k = 0; k < rem && k < order.length; k++) {
+      floorPcts[order[k].i]++;
+    }
+    var items = rows.map(function (r, idx) {
+      return {
+        label: r.label,
+        amount: r.amount,
+        frac: r.amount / total,
+        pct: floorPcts[idx],
+        color: palette[idx % palette.length]
+      };
+    });
+    var top = items[0];
+    var r = 46;
+    var circ = 2 * Math.PI * r;
+    var offset = 0;
+    var slices = items.map(function (it) {
+      var len = Math.max(0.5, it.frac * circ);
+      var seg = '<circle cx="60" cy="60" r="' + r + '" fill="none" stroke="' + it.color +
+        '" stroke-width="18" stroke-dasharray="' + len.toFixed(2) + " " + circ.toFixed(2) +
+        '" stroke-dashoffset="' + (-offset).toFixed(2) + '" transform="rotate(-90 60 60)"><title>' +
+        esc(it.label + ": " + fmtMoney(it.amount) + " (" + it.pct + "%)") + "</title></circle>";
+      offset += len;
+      return seg;
+    }).join("");
+
+    var listHtml = items.map(function (it, idx) {
+      return '<div class="wallet-pie-row">' +
+        '<span class="wallet-pie-dot" style="background:' + it.color + '"></span>' +
+        '<span class="wallet-pie-name">' + esc(it.label) +
+        (idx === 0 ? ' <em class="wallet-pie-top-tag">最高</em>' : "") + "</span>" +
+        '<span class="wallet-pie-amt">' + fmtMoney(it.amount) + "</span>" +
+        '<span class="wallet-pie-pct">' + it.pct + "%</span>" +
+        "</div>";
+    }).join("");
+
+    return '<section class="wallet-pie-card" aria-label="本月支出分類圓餅圖">' +
+      '<div class="wallet-wealth-head">' +
+      '<div><span class="section-title">支出分類佔比</span>' +
+      '<div class="tiny muted">最高開支：' + esc(top.label) + " (" + top.pct + "% · " + fmtMoney(top.amount) + ")</div></div>" +
+      '<span class="wallet-pie-total">' + fmtMoney(total) + "</span></div>" +
+      '<div class="wallet-pie-body">' +
+      '<div class="wallet-pie-svg-wrap">' +
+      '<svg class="wallet-pie-svg" viewBox="0 0 120 120" role="img" aria-label="支出分類圓餅圖">' +
+      '<circle cx="60" cy="60" r="' + r + '" fill="none" stroke="var(--fill-strong)" stroke-width="18"/>' +
+      slices +
+      "</svg>" +
+      '<div class="wallet-pie-center"><strong>' + top.pct + '%</strong><span>' + esc(top.label) + "</span></div>" +
+      "</div>" +
+      '<div class="wallet-pie-list">' + listHtml + "</div>" +
+      "</div></section>";
+  }
+
   function walletQuickPresets() {
     var seen = {};
     var out = [];
@@ -5641,7 +5923,7 @@
     var statusText = "尚未設定本月收入與開支";
     if (sum.totalIncome > 0 || sum.totalSpent > 0) {
       if (isDeficit) statusText = "超出收入，已動用儲蓄 " + fmtMoney(sum.usedFromSavings);
-      else if (sum.monthLeft > 0) statusText = "本月可儲蓄 " + fmtMoney(sum.monthLeft);
+      else if (sum.monthLeft > 0) statusText = "收支有盈餘 · 自動計入儲蓄";
       else statusText = "收支剛好平衡";
     }
     var barPct = Math.max(0, Math.min(100, sum.spentPct));
@@ -5684,7 +5966,7 @@
       '<div class="wallet-metric">' +
       '<span class="wallet-metric-label">本月已用</span>' +
       '<strong class="wallet-metric-val">' + fmtMoney(sum.totalSpent) + "</strong>" +
-      '<span class="wallet-metric-sub">固定 ' + fmtMoney(sum.fixedExpense) + " · 消費 " + fmtMoney(sum.oneTimeExpense) + "</span>" +
+      '<span class="wallet-metric-sub">固定 ' + fmtCompactMoney(sum.fixedExpense) + " · 消費 " + fmtCompactMoney(sum.oneTimeExpense) + "</span>" +
       "</div>" +
       "</div>" +
       '<button type="button" class="wallet-savings-bar" data-action="wallet-savings" aria-label="設定現有儲蓄與貨幣">' +
@@ -5697,28 +5979,13 @@
       '<span class="wallet-savings-chev" aria-hidden="true">›</span>' +
       "</div></button>";
 
-    if (cats.length) {
-      html += '<div class="wallet-cat-breakdown" aria-label="本月支出分類比例">' +
-        '<div class="wallet-cat-bar">';
-      cats.forEach(function (c) {
-        html += '<i style="width:' + c.pct + "%;background:" + c.color + '" title="' + escAttr(c.label + " " + c.pct + "%") + '"></i>';
-      });
-      html += '</div><div class="wallet-cat-legend">';
-      cats.forEach(function (c) {
-        html += '<span class="wallet-cat-item"><b style="background:' + c.color + '"></b>' +
-          esc(c.label) + " " + c.pct + "%</span>";
-      });
-      html += "</div></div>";
-    }
-
     html += "</section>";
 
-    // Quick Action Buttons
-    html += '<div class="wallet-actions">' +
-      '<button type="button" class="btn" data-action="add-tx">+ 記一筆消費</button>' +
+    // Quick Action Buttons (3 crisp actions; savings settings accessible via Currently Savings bar above)
+    html += '<div class="wallet-actions wallet-actions-3">' +
+      '<button type="button" class="btn" data-action="add-tx">+ 記消費</button>' +
       '<button type="button" class="btn soft" data-action="add-wallet-rule">+ 固定收支</button>' +
       '<button type="button" class="btn soft" data-action="set-monthly-income">設每月收入</button>' +
-      '<button type="button" class="btn soft" data-action="wallet-savings">儲蓄設定</button>' +
       "</div>";
 
     if (!hasAny) {
@@ -5731,6 +5998,10 @@
         "</ol>" +
         "</div>";
     } else {
+      // Wealth & Savings Trend Chart + Expense Pie Chart
+      html += walletWealthChartHtml(state, ymKey);
+      html += walletExpensePieHtml(sum);
+
       // Section 1: One-time transactions this month
       var filter = ui.walletFilter || "all";
       var visibleTxs = sum.monthTransactions.filter(function (tx) {
@@ -6157,16 +6428,22 @@
   function setView(name) {
     flushDayJournalDrafts();
     saveState();
+    if (name === "tasks") name = "habits";
+    if (name === "countdown") {
+      ui.calMode = "countdown";
+      name = "calendar";
+    }
     if (name !== "settings" && name !== "diary") ui.lastMainView = name;
     ui.view = name;
     document.querySelectorAll(".view").forEach(function (v) {
       v.classList.toggle("active", v.getAttribute("data-view") === name);
     });
-    // Diary is a child page of habits — keep 習慣 tab lit.
+    // Diary is a child page of habits — keep 今日 tab lit.
     var navName = name === "diary" ? "habits" : name;
     document.querySelectorAll("#nav button").forEach(function (b) {
       b.classList.toggle("active", b.getAttribute("data-nav") === navName);
     });
+    window.scrollTo(0, 0);
     render();
   }
 
@@ -6177,6 +6454,7 @@
     renderAppBar();
     renderTopChips();
     if (ui.view === "habits") renderHabits();
+    else if (ui.view === "progress") renderProgress();
     else if (ui.view === "tasks") renderTasks();
     else if (ui.view === "diary") renderDiary();
     else if (ui.view === "calendar") renderCalendar();
@@ -6186,10 +6464,8 @@
     else if (ui.view === "settings") renderSettings();
     var fab = document.getElementById("globalFab");
     if (fab) {
-      // Habits / tasks / wallet already have app-bar +; hide FAB so it doesn't cover trailing rows.
-      fab.hidden = ui.view === "habits" || ui.view === "tasks" || ui.view === "diary" ||
-        ui.view === "focus" || ui.view === "wallet" || ui.view === "settings" ||
-        (ui.view === "calendar" && ui.calMode === "timetable");
+      // Every main view now has its own header + / action button; keep FAB hidden to avoid overlap.
+      fab.hidden = true;
     }
     if (state.settings.notifyEnabled) scheduleHabitNotifications();
   }
@@ -6221,13 +6497,24 @@
       return;
     }
 
+    var progressPanel = t.closest("[data-progress-panel]");
+    if (progressPanel) {
+      ui.progressPanel = progressPanel.getAttribute("data-progress-panel") === "goals" ? "goals" : "board";
+      render();
+      return;
+    }
+
     var habitsPanel = t.closest("[data-habits-panel]");
     if (habitsPanel) {
       flushDayJournalDrafts();
       saveState();
       var nextPanel = habitsPanel.getAttribute("data-habits-panel");
-      ui.habitsPanel = nextPanel === "board" || nextPanel === "goals" ? nextPanel : "today";
-      render();
+      if (nextPanel === "board" || nextPanel === "goals") {
+        ui.progressPanel = nextPanel;
+        setView("progress");
+      } else {
+        setView("habits");
+      }
       return;
     }
 
@@ -6244,7 +6531,8 @@
     if (boardMode) {
       state.settings.habitsBoardMode = boardMode.getAttribute("data-habits-board-mode");
       saveStateLocal();
-      renderHabits();
+      if (ui.view === "progress") renderProgress();
+      else renderHabits();
       return;
     }
 
@@ -6266,7 +6554,8 @@
     var cdUnit = t.closest("[data-countdown-unit]");
     if (cdUnit) {
       ui.countdownUnit = cdUnit.getAttribute("data-countdown-unit");
-      renderCountdown();
+      if (ui.view === "calendar") renderCalendar();
+      else renderCountdown();
       return;
     }
 
@@ -6354,8 +6643,8 @@
       var dest = jump.getAttribute("data-nav-jump");
       if (dest === "settings-goals") {
         closeModal();
-        ui.habitsPanel = "goals";
-        setView("habits");
+        ui.progressPanel = "goals";
+        setView("progress");
       }
       return;
     }
@@ -6430,7 +6719,8 @@
     var tasksDoneToggle = t.closest("[data-tasks-done-toggle]");
     if (tasksDoneToggle) {
       ui.tasksDoneOpen = !ui.tasksDoneOpen;
-      renderTasks();
+      if (ui.view === "habits") renderHabits();
+      else renderTasks();
       return;
     }
 
