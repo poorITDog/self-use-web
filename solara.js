@@ -1758,6 +1758,21 @@
     return "完成";
   }
 
+  function normalizeGoalLog(raw) {
+    var d = raw || {};
+    var id = String(d.id || "").trim();
+    var date = String(d.date || "").trim();
+    var val = Number(d.value);
+    if (!id || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !isFinite(val)) return null;
+    return {
+      id: id,
+      date: date,
+      value: Math.round(val * 100) / 100,
+      note: String(d.note || "").trim(),
+      updatedAt: Number(d.updatedAt) || 0
+    };
+  }
+
   function normalizeGoal(g) {
     var raw = g || {};
     var unitMode = raw.unitMode || "";
@@ -1774,11 +1789,29 @@
     var unit = unitRaw;
     if (unitMode === "hours") unit = unit || "小時";
     if (unitMode === "count") unit = unit || "次";
+    var direction = raw.direction === "down" ? "down" : "up";
     var createdAt = Number(raw.createdAt) || Number(raw.updatedAt) || null;
+    var logs = Array.isArray(raw.logs)
+      ? raw.logs.map(normalizeGoalLog).filter(Boolean).sort(function (a, b) {
+          if (a.date !== b.date) return a.date.localeCompare(b.date);
+          return (a.updatedAt || 0) - (b.updatedAt || 0);
+        })
+      : [];
+    var rawStart = raw.startValue;
+    var startValue = rawStart !== undefined && rawStart !== null && rawStart !== "" && isFinite(Number(rawStart))
+      ? Math.round(Number(rawStart) * 100) / 100
+      : null;
+    var targetVal = Number(raw.target);
+    var target = direction === "down"
+      ? (isFinite(targetVal) ? Math.max(0, Math.round(targetVal * 100) / 100) : 0)
+      : Math.max(1, isFinite(targetVal) ? targetVal : 1);
     return Object.assign({
       habitId: "",
       unit: "",
       unitMode: "count",
+      direction: "up",
+      startValue: null,
+      logs: [],
       current: 0,
       target: 1,
       kind: "short",
@@ -1793,6 +1826,9 @@
       habitId: raw.habitId || "",
       unitMode: unitMode,
       unit: unit,
+      direction: direction,
+      startValue: startValue,
+      logs: logs,
       goalType: raw.goalType || "general",
       outcome: raw.outcome || "",
       finishedAt: raw.finishedAt ? Number(raw.finishedAt) || null : null,
@@ -1800,9 +1836,24 @@
       color: raw.color || "",
       lastBumpKey: raw.lastBumpKey || "",
       lastBumpAmount: Number(raw.lastBumpAmount) || 0,
-      current: Number(raw.current) || 0,
-      target: Math.max(1, Number(raw.target) || 1)
+      current: isFinite(Number(raw.current)) ? Math.round(Number(raw.current) * 100) / 100 : 0,
+      target: target
     });
+  }
+
+  function goalProgressPct(g) {
+    if (!g) return 0;
+    var cur = Number(g.current) || 0;
+    var tgt = Number(g.target) || 0;
+    if (g.direction === "down") {
+      if (cur <= tgt) return 100;
+      var start = g.startValue != null
+        ? Number(g.startValue)
+        : (g.logs && g.logs.length ? Number(g.logs[0].value) : cur);
+      if (!(start > tgt)) return 0;
+      return Math.max(0, Math.min(100, Math.round(((start - cur) / (start - tgt)) * 100)));
+    }
+    return Math.max(0, Math.min(100, Math.round((cur / Math.max(1, tgt)) * 100)));
   }
 
   function isGoalFinished(g) { return !!(g && g.finishedAt); }
@@ -1823,6 +1874,12 @@
 
   function maybeFinishGoal(g) {
     if (!g || g.finishedAt) return false;
+    if (g.direction === "down") {
+      if (Number(g.current) > Number(g.target || 0)) return false;
+      g.finishedAt = Date.now();
+      touch(g);
+      return true;
+    }
     if (Number(g.current) < Number(g.target || 1)) return false;
     g.current = Math.max(Number(g.current) || 0, Number(g.target) || 1);
     g.finishedAt = Date.now();
@@ -2921,10 +2978,11 @@
     html += '<div class="goals-strip-head"><span class="section-title">進行中目標</span>' +
       '<button type="button" class="btn sm" data-nav-jump="settings-goals" aria-label="前往管理目標">管理目標</button></div>';
     open.forEach(function (g) {
-      var pct = Math.min(100, Math.round((Number(g.current) / Math.max(1, Number(g.target))) * 100));
+      var pct = goalProgressPct(g);
       var habit = g.habitId ? state.habits.find(function (h) { return h.id === g.habitId; }) : null;
       var unit = goalUnitLabel(g);
       var gcolor = goalAccentColor(g, habit);
+      var spark = (g.logs && g.logs.length) ? goalChartSvgHtml(g, { compact: true, color: gcolor }) : "";
       html += '<button type="button" class="goals-strip-item' + (gcolor ? " has-habit" : "") + '"' +
         (gcolor ? ' style="--hcolor:' + escAttr(gcolor) + '"' : "") +
         ' data-edit-goal="' + g.id + '">' +
@@ -2933,8 +2991,9 @@
         '<div class="tiny">' + goalTypeLabel(g.goalType) +
         (habit ? ' · <span class="goal-habit-chip" style="--hcolor:' + escAttr(habit.color) + '">' +
           '<span class="goal-habit-dot" aria-hidden="true"></span>' + esc(habit.name) + "</span>" : "") +
-        " · " + g.current + "/" + g.target + (unit ? " " + unit : "") + "</div>" +
+        " · " + g.current + (g.direction === "down" ? " → " : "/") + g.target + (unit ? " " + unit : "") + "</div>" +
         goalMetaChipsHtml(g) +
+        spark +
         '<div class="goal-progress-wrap">' +
         '<div class="progress-bar-slim"><i style="width:' + pct + '%"></i></div>' +
         '<div class="goal-pct-ring" style="--p:' + pct + '%" aria-label="完成 ' + pct + '%"><span>' + pct +
@@ -4254,12 +4313,292 @@
     return html;
   }
 
+  function goalShortDate(d) {
+    var p = String(d || "").split("-");
+    return p.length === 3 ? (Number(p[1]) + "/" + Number(p[2])) : d;
+  }
+
+  function goalChartSvgHtml(g, opts) {
+    opts = opts || {};
+    var compact = !!opts.compact;
+    var color = opts.color || goalAccentColor(g, null) || "var(--sun)";
+    var unit = goalUnitLabel(g);
+    var logs = (g && Array.isArray(g.logs) ? g.logs : []).slice().sort(function (a, b) {
+      if (a.date !== b.date) return a.date.localeCompare(b.date);
+      return (a.updatedAt || 0) - (b.updatedAt || 0);
+    });
+    if (!logs.length) {
+      if (compact) return "";
+      return '<div class="goal-chart-empty muted tiny">未有數據點。喺下面輸入你嘅最新數值，就會自動畫出趨勢折線圖同目標線！</div>';
+    }
+    var w = compact ? 300 : 340;
+    var h = compact ? 64 : 176;
+    var padL = compact ? 8 : 42;
+    var padR = compact ? 8 : 16;
+    var padT = compact ? 10 : 22;
+    var padB = compact ? 10 : 28;
+    var plotW = w - padL - padR;
+    var plotH = h - padT - padB;
+
+    var vals = logs.map(function (p) { return Number(p.value) || 0; });
+    var tgt = Number(g.target) || 0;
+    var minV = Math.min.apply(null, vals.concat([tgt]));
+    var maxV = Math.max.apply(null, vals.concat([tgt]));
+    if (minV === maxV) {
+      minV = minV - 1;
+      maxV = maxV + 1;
+    } else {
+      var span = maxV - minV;
+      minV = minV - span * 0.12;
+      maxV = maxV + span * 0.12;
+    }
+
+    function xAt(i) {
+      if (logs.length === 1) return padL + plotW * 0.5;
+      return padL + (i / (logs.length - 1)) * plotW;
+    }
+    function yAt(v) {
+      var frac = (v - minV) / Math.max(0.0001, maxV - minV);
+      return padT + (1 - frac) * plotH;
+    }
+
+    var pts = logs.map(function (p, i) {
+      return { x: xAt(i), y: yAt(Number(p.value) || 0), log: p };
+    });
+    var lineStr = pts.map(function (pt) { return pt.x.toFixed(1) + "," + pt.y.toFixed(1); }).join(" ");
+    var areaStr = pts[0].x.toFixed(1) + "," + (padT + plotH).toFixed(1) + " " +
+      lineStr + " " + pts[pts.length - 1].x.toFixed(1) + "," + (padT + plotH).toFixed(1);
+    var tgtY = yAt(tgt);
+    var gradId = "gc_" + String(g.id || "x").replace(/[^a-zA-Z0-9]/g, "") + (compact ? "s" : "f");
+    var lastPt = pts[pts.length - 1];
+
+    var svg = '<div class="goal-chart-wrap' + (compact ? " compact" : "") + '">' +
+      '<svg class="goal-chart-svg" viewBox="0 0 ' + w + " " + h + '" role="img" aria-label="' +
+      escAttr(g.title + " 進度折線圖") + '">' +
+      '<defs><linearGradient id="' + gradId + '" x1="0" y1="0" x2="0" y2="1">' +
+      '<stop offset="0%" stop-color="' + escAttr(color) + '" stop-opacity="0.26"/>' +
+      '<stop offset="100%" stop-color="' + escAttr(color) + '" stop-opacity="0.02"/>' +
+      "</linearGradient></defs>";
+
+    if (!compact) {
+      // Subtle horizontal grid lines + Y labels
+      var midV = (minV + maxV) / 2;
+      [maxV, midV, minV].forEach(function (yv) {
+        var yy = yAt(yv);
+        svg += '<line class="gc-grid" x1="' + padL + '" y1="' + yy.toFixed(1) +
+          '" x2="' + (w - padR) + '" y2="' + yy.toFixed(1) + '"/>' +
+          '<text class="gc-axis" x="' + (padL - 6) + '" y="' + (yy + 3.5).toFixed(1) +
+          '" text-anchor="end">' + esc(String(Math.round(yv * 10) / 10)) + "</text>";
+      });
+    }
+
+    // Target reference dashed line
+    svg += '<line class="gc-target-line" x1="' + padL + '" y1="' + tgtY.toFixed(1) +
+      '" x2="' + (w - padR) + '" y2="' + tgtY.toFixed(1) + '"/>';
+    if (!compact) {
+      var labelY = tgtY < padT + 14 ? tgtY + 13 : tgtY - 5;
+      svg += '<text class="gc-target-label" x="' + (w - padR) + '" y="' + labelY.toFixed(1) +
+        '" text-anchor="end">目標 ' + esc(tgt + (unit ? " " + unit : "")) + "</text>";
+    }
+
+    // Area + Line
+    if (pts.length > 1) {
+      svg += '<polygon points="' + areaStr + '" fill="url(#' + gradId + ')"/>' +
+        '<polyline class="gc-line" points="' + lineStr + '" stroke="' + escAttr(color) + '"/>';
+    }
+
+    // Points
+    pts.forEach(function (pt, idx) {
+      var isLast = idx === pts.length - 1;
+      if (compact && !isLast && pts.length > 10) return;
+      if (isLast) {
+        svg += '<circle class="gc-dot-halo" cx="' + pt.x.toFixed(1) + '" cy="' + pt.y.toFixed(1) +
+          '" r="' + (compact ? 6 : 8) + '" fill="' + escAttr(color) + '" opacity="0.22"/>';
+      }
+      svg += '<circle class="gc-dot" cx="' + pt.x.toFixed(1) + '" cy="' + pt.y.toFixed(1) +
+        '" r="' + (isLast ? (compact ? 3.5 : 4.5) : (compact ? 2 : 3)) +
+        '" fill="' + escAttr(color) + '"><title>' +
+        esc(pt.log.date + ": " + pt.log.value + (unit ? " " + unit : "") + (pt.log.note ? " (" + pt.log.note + ")" : "")) +
+        "</title></circle>";
+    });
+
+    // Latest value callout & X-axis dates on full chart
+    if (!compact) {
+      var callY = lastPt.y < padT + 18 ? lastPt.y + 16 : lastPt.y - 10;
+      var callAnchor = lastPt.x > w - 70 ? "end" : (lastPt.x < padL + 40 ? "start" : "middle");
+      svg += '<text class="gc-val-label" x="' + lastPt.x.toFixed(1) + '" y="' + callY.toFixed(1) +
+        '" text-anchor="' + callAnchor + '" fill="' + escAttr(color) + '">' +
+        esc(lastPt.log.value + (unit ? unit : "")) + "</text>";
+
+      svg += '<text class="gc-axis" x="' + padL + '" y="' + (h - 6) + '" text-anchor="start">' +
+        esc(goalShortDate(logs[0].date)) + "</text>";
+      if (logs.length > 1) {
+        svg += '<text class="gc-axis" x="' + (w - padR) + '" y="' + (h - 6) + '" text-anchor="end">' +
+          esc(goalShortDate(logs[logs.length - 1].date)) + "</text>";
+      }
+    }
+
+    svg += "</svg></div>";
+    return svg;
+  }
+
+  function addGoalLogEntry(goalId, dateStr, valueNum, noteText) {
+    var g = state.goals.find(function (x) { return x.id === goalId; });
+    if (!g) return null;
+    var val = Math.round(Number(valueNum) * 100) / 100;
+    if (!isFinite(val)) return null;
+    var d = /^\d{4}-\d{2}-\d{2}$/.test(String(dateStr || "")) ? String(dateStr) : todayKey();
+    if (!Array.isArray(g.logs)) g.logs = [];
+    var now = Date.now();
+    g.logs.push({
+      id: uid(),
+      date: d,
+      value: val,
+      note: String(noteText || "").trim(),
+      updatedAt: now
+    });
+    g.logs.sort(function (a, b) {
+      if (a.date !== b.date) return a.date.localeCompare(b.date);
+      return (a.updatedAt || 0) - (b.updatedAt || 0);
+    });
+    if (g.direction === "down" && g.startValue == null && g.logs.length) {
+      g.startValue = g.logs[0].value;
+    }
+    var latest = g.logs[g.logs.length - 1];
+    if (latest) g.current = latest.value;
+    if (g.direction === "down") {
+      if (g.current > g.target) g.finishedAt = null;
+      else maybeFinishGoal(g);
+    } else {
+      if (g.current < g.target) g.finishedAt = null;
+      else maybeFinishGoal(g);
+    }
+    touch(g);
+    saveState();
+    return g;
+  }
+
+  function deleteGoalLogEntry(goalId, logId) {
+    var g = state.goals.find(function (x) { return x.id === goalId; });
+    if (!g || !Array.isArray(g.logs)) return null;
+    g.logs = g.logs.filter(function (l) { return l && l.id !== logId; });
+    if (g.logs.length) {
+      g.current = g.logs[g.logs.length - 1].value;
+    }
+    touch(g);
+    saveState();
+    return g;
+  }
+
+  function openGoalChartModal(goal) {
+    if (!goal) return;
+    var g = state.goals.find(function (x) { return x.id === goal.id; }) || goal;
+    var habit = g.habitId ? state.habits.find(function (h) { return h.id === g.habitId; }) : null;
+    var gcolor = goalAccentColor(g, habit);
+    var unit = goalUnitLabel(g);
+    var pct = goalProgressPct(g);
+    var logs = (g.logs || []).slice().sort(function (a, b) {
+      if (a.date !== b.date) return a.date.localeCompare(b.date);
+      return (a.updatedAt || 0) - (b.updatedAt || 0);
+    });
+    var baseVal = g.startValue != null ? g.startValue : (logs.length ? logs[0].value : g.current);
+    var totalDelta = Math.round((Number(g.current) - Number(baseVal)) * 100) / 100;
+    var deltaGood = g.direction === "down" ? totalDelta < 0 : totalDelta > 0;
+    var deltaText = totalDelta === 0
+      ? "暫無變化"
+      : ((totalDelta > 0 ? "+" : "") + totalDelta + (unit ? " " + unit : ""));
+
+    var historyHtml = "";
+    if (!logs.length) {
+      historyHtml = '<div class="muted tiny" style="text-align:center;padding:10px 0">未有歷史數據紀錄</div>';
+    } else {
+      historyHtml = '<div class="goal-log-list">';
+      for (var i = logs.length - 1; i >= 0; i--) {
+        var entry = logs[i];
+        var prev = i > 0 ? logs[i - 1] : null;
+        var diffHtml = "";
+        if (prev) {
+          var diff = Math.round((entry.value - prev.value) * 100) / 100;
+          if (diff !== 0) {
+            var isGood = g.direction === "down" ? diff < 0 : diff > 0;
+            diffHtml = '<span class="goal-log-diff ' + (isGood ? "good" : "bad") + '">' +
+              (diff > 0 ? "+" : "") + diff + (unit ? unit : "") + "</span>";
+          }
+        }
+        historyHtml += '<div class="goal-log-row">' +
+          '<div class="goal-log-main">' +
+          '<div class="goal-log-val"><strong>' + esc(entry.value + (unit ? " " + unit : "")) + "</strong>" + diffHtml + "</div>" +
+          '<div class="goal-log-meta">' + esc(entry.date) + (entry.note ? " · " + esc(entry.note) : "") + "</div>" +
+          "</div>" +
+          '<button type="button" class="goal-log-del" data-del-goal-log="' + escAttr(entry.id) + '" aria-label="刪除此數據">×</button>' +
+          "</div>";
+      }
+      historyHtml += "</div>";
+    }
+
+    openModal(
+      '<div class="goal-chart-modal" style="--hcolor:' + escAttr(gcolor) + '">' +
+      '<div class="goal-chart-head">' +
+      '<div><h3 class="task-modal-title" style="margin:0">' + esc(g.title) + "</h3>" +
+      '<div class="tiny muted" style="margin-top:3px">' +
+      (g.direction === "down" ? "目標降低至 " : "目標達到 ") + g.target + (unit ? " " + esc(unit) : "") +
+      " · 已達成 " + pct + "%</div></div>" +
+      '<button type="button" class="btn sm soft" data-edit-goal="' + escAttr(g.id) + '">編輯目標</button>' +
+      "</div>" +
+      '<div class="goal-chart-stats">' +
+      '<div class="goal-cstat"><span>目前數值</span><strong>' + esc(g.current + (unit ? " " + unit : "")) + "</strong></div>" +
+      '<div class="goal-cstat"><span>目標數值</span><strong>' + esc(g.target + (unit ? " " + unit : "")) + "</strong></div>" +
+      '<div class="goal-cstat"><span>累計變化</span><strong class="' + (deltaGood ? "good" : "") + '">' + esc(deltaText) + "</strong></div>" +
+      "</div>" +
+      goalChartSvgHtml(g, { compact: false, color: gcolor }) +
+      '<div class="goal-log-form">' +
+      '<div class="goal-log-form-title">記錄新數據</div>' +
+      '<div class="wallet-field-row">' +
+      '<div class="field"><label>日期</label><input id="glDate" type="date" value="' + escAttr(todayKey()) + '" /></div>' +
+      '<div class="field"><label>數值' + (unit ? " (" + esc(unit) + ")" : "") + '</label><input id="glVal" type="number" inputmode="decimal" step="0.1" placeholder="' + escAttr(String(g.current)) + '" /></div>' +
+      "</div>" +
+      '<div class="field"><label>備註（選填）</label><input id="glNote" placeholder="例如：朝早空腹量度、週末開台峰值" /></div>' +
+      '<button type="button" class="btn block" id="glAdd">+ 紀錄數據並更新圖表</button>' +
+      "</div>" +
+      '<div class="goal-log-sec-title">歷史紀錄 (' + logs.length + ")</div>" +
+      historyHtml +
+      '<div class="row-actions" style="margin-top:14px"><button type="button" class="btn ghost" id="glClose">關閉</button></div>' +
+      "</div>"
+    );
+
+    document.getElementById("glClose").onclick = closeModal;
+    document.getElementById("glAdd").onclick = function () {
+      var rawV = document.getElementById("glVal").value;
+      if (rawV === "" || !isFinite(Number(rawV))) return toast("請輸入有效數值");
+      var dVal = document.getElementById("glDate").value || todayKey();
+      var nVal = document.getElementById("glNote").value;
+      var updated = addGoalLogEntry(g.id, dVal, Number(rawV), nVal);
+      if (updated) {
+        toast(updated.finishedAt ? "恭喜達成目標：" + updated.title : "已記錄數據並更新圖表");
+        render();
+        openGoalChartModal(updated);
+      }
+    };
+    document.querySelectorAll("[data-del-goal-log]").forEach(function (btn) {
+      btn.onclick = function () {
+        var lid = btn.getAttribute("data-del-goal-log");
+        var updated = deleteGoalLogEntry(g.id, lid);
+        if (updated) {
+          toast("已刪除數據點");
+          render();
+          openGoalChartModal(updated);
+        }
+      };
+    });
+  }
+
   function goalRow(g) {
-    var pct = Math.min(100, Math.round((Number(g.current) / Math.max(1, Number(g.target))) * 100));
+    var pct = goalProgressPct(g);
     var habit = g.habitId ? state.habits.find(function (h) { return h.id === g.habitId; }) : null;
     var unit = goalUnitLabel(g);
     var plusLabel = g.unitMode === "hours" ? "+1 小時" : "+1";
     var gcolor = goalAccentColor(g, habit);
+    var spark = (g.logs && g.logs.length) ? goalChartSvgHtml(g, { compact: true, color: gcolor }) : "";
     var habitLine = habit
       ? '<div class="goal-habit-line">' +
         '<button type="button" class="goal-habit-chip" style="--hcolor:' + escAttr(habit.color) +
@@ -4274,19 +4613,22 @@
       '<span class="settings-row-label"><strong>' + esc(g.title) + "</strong>" +
       ' <span class="goal-type-badge type-' + escAttr(g.goalType || "general") + '">' +
       goalTypeLabel(g.goalType) + "</span></span>" +
-      '<span class="settings-row-value">' + g.current + " / " + g.target +
+      '<span class="settings-row-value">' + g.current + (g.direction === "down" ? " → " : " / ") + g.target +
       (unit ? " " + esc(unit) : "") + " · " + pct + "%</span></div>" +
       (g.outcome ? '<div class="tiny goal-outcome-preview">成果：' + esc(g.outcome) + "</div>" : "") +
       (g.dueAt ? '<div class="tiny">期限 ' + dateKey(g.dueAt) + "</div>" : "") +
       goalMetaChipsHtml(g) +
       habitLine +
+      spark +
       '<div class="goal-progress-wrap">' +
       '<div class="progress"><i style="width:' + pct + '%"></i></div>' +
       '<div class="goal-pct-ring" style="--p:' + pct + '%" aria-label="完成 ' + pct + '%"><span>' + pct + "%</span></div>" +
       "</div>" +
       '<div class="row-actions" style="margin-top:6px">' +
-      '<button class="btn sm soft" data-goal-plus="' + g.id + '" aria-label="' + escAttr(plusLabel + " " + g.title) +
-      '">' + plusLabel + "</button>" +
+      '<button class="btn sm" data-goal-chart="' + g.id + '" aria-label="進度圖表與紀錄 ' + escAttr(g.title) +
+      '">📈 圖表／紀錄</button>' +
+      (g.direction !== "down" ? '<button class="btn sm soft" data-goal-plus="' + g.id + '" aria-label="' + escAttr(plusLabel + " " + g.title) +
+      '">' + plusLabel + "</button>" : "") +
       (habit ? '<button class="btn sm soft" data-goal-check="' + g.id + '" aria-label="打卡並推進 ' +
         escAttr(g.title) + '">打卡並推進</button>' : "") +
       '<button class="btn sm soft" data-goal-finish="' + g.id + '" aria-label="標記完成 ' + escAttr(g.title) +
@@ -4351,19 +4693,34 @@
       opt("count", "次數", g.unitMode) +
       opt("hours", "小時", g.unitMode) +
       opt("custom", "自訂單位", g.unitMode);
+    var dirOpts =
+      opt("up", "向上增加（例如：觀眾數、時數、次數）", g.direction || "up") +
+      opt("down", "向下降低（例如：體脂 %、體重 kg）", g.direction || "up");
+    var tplHtml = !g.id
+      ? '<div class="field"><label>快速範本（點一下套用）</label><div class="wallet-preset-row">' +
+        '<button type="button" class="chip wallet-preset-chip" data-goal-tpl="bodyfat">體脂 15%</button>' +
+        '<button type="button" class="chip wallet-preset-chip" data-goal-tpl="weight">減重目標 (kg)</button>' +
+        '<button type="button" class="chip wallet-preset-chip" data-goal-tpl="streamer">實況觀眾成長</button>' +
+        "</div></div>"
+      : "";
     openModal(
       "<h3>" + (g.id ? "編輯目標" : (g.kind === "long" ? "新增長期目標" : "新增短期目標")) + "</h3>" +
+      tplHtml +
       '<div class="field"><label>標題</label><input id="gTitle" value="' + escAttr(g.title) +
-      '" placeholder="例如：取得 AWS SAA 證書" /></div>' +
+      '" placeholder="例如：體脂降到 15%、實況平均觀眾 100 人" /></div>' +
       '<div class="field"><label>類型</label><select id="gType">' + typeOpts + "</select></div>" +
-      '<div class="grid-2"><div class="field"><label>目前進度</label><input id="gCur" type="number" step="0.1" value="' +
+      '<div class="field"><label>達成方向</label><select id="gDir">' + dirOpts + "</select></div>" +
+      '<div class="grid-2"><div class="field"><label>目前數值</label><input id="gCur" type="number" step="0.1" value="' +
       g.current + '" /></div>' +
       '<div class="field"><label>目標數值</label><input id="gTarget" type="number" step="0.1" value="' +
       g.target + '" /></div></div>' +
+      '<div class="field" id="gStartWrap"' + (g.direction === "down" ? "" : " hidden") +
+      '><label>起始數值（計算減幅進度用，留空則用目前數值）</label><input id="gStart" type="number" step="0.1" value="' +
+      escAttr(g.startValue != null ? String(g.startValue) : "") + '" placeholder="例如：22" /></div>' +
       '<div class="field"><label>計算單位</label><select id="gUnitMode">' + unitOpts + "</select></div>" +
       '<div class="field" id="gUnitCustomWrap"' + (g.unitMode === "custom" ? "" : ' style="display:none"') +
       '><label>自訂單位名稱</label><input id="gUnit" value="' + escAttr(g.unitMode === "custom" ? g.unit : "") +
-      '" placeholder="頁 / km / 場" /></div>' +
+      '" placeholder="% / kg / 人 / 觀眾" /></div>' +
       '<div class="field"><label>顏色（選一個）</label><div class="swatches" id="gColors" role="listbox" aria-label="目標顏色">' +
       palette.map(function (c) {
         var on = c === selectedColor;
@@ -4374,7 +4731,7 @@
       }).join("") +
       '</div><p class="tiny muted" style="margin:6px 0 0">每個目標只會套用一個顏色。</p>' +
       '<input type="hidden" id="gColor" value="' + escAttr(selectedColor) + '" /></div>' +
-      '<div class="field"><label>成果／結果（可選）</label><textarea id="gOutcome" rows="2" placeholder="例如：拿到 AWS Solutions Architect Associate；或成為職業聯賽選手">' +
+      '<div class="field"><label>成果／結果（可選）</label><textarea id="gOutcome" rows="2" placeholder="例如：拿到 AWS Solutions Architect Associate；或達成穩定開台 100 觀眾">' +
       esc(g.outcome || "") + "</textarea></div>" +
       '<div class="field"><label>期限（可選）</label><input id="gDue" type="date" value="' + due + '" /></div>' +
       '<div class="field"><label>連結習慣（可選）</label><select id="gHabit">' + habitOpts + "</select>" +
@@ -4385,9 +4742,49 @@
     );
     var unitModeEl = document.getElementById("gUnitMode");
     var customWrap = document.getElementById("gUnitCustomWrap");
+    var dirEl = document.getElementById("gDir");
+    var startWrap = document.getElementById("gStartWrap");
     unitModeEl.onchange = function () {
       customWrap.style.display = unitModeEl.value === "custom" ? "" : "none";
     };
+    dirEl.onchange = function () {
+      startWrap.hidden = dirEl.value !== "down";
+    };
+    document.querySelectorAll("[data-goal-tpl]").forEach(function (btn) {
+      btn.onclick = function () {
+        var tpl = btn.getAttribute("data-goal-tpl");
+        if (tpl === "bodyfat") {
+          document.getElementById("gTitle").value = "體脂降到 15%";
+          dirEl.value = "down";
+          startWrap.hidden = false;
+          document.getElementById("gCur").value = "22";
+          document.getElementById("gStart").value = "22";
+          document.getElementById("gTarget").value = "15";
+          unitModeEl.value = "custom";
+          customWrap.style.display = "";
+          document.getElementById("gUnit").value = "%";
+        } else if (tpl === "weight") {
+          document.getElementById("gTitle").value = "體重目標";
+          dirEl.value = "down";
+          startWrap.hidden = false;
+          document.getElementById("gCur").value = "75";
+          document.getElementById("gStart").value = "75";
+          document.getElementById("gTarget").value = "68";
+          unitModeEl.value = "custom";
+          customWrap.style.display = "";
+          document.getElementById("gUnit").value = "kg";
+        } else if (tpl === "streamer") {
+          document.getElementById("gTitle").value = "實況平均觀眾成長";
+          dirEl.value = "up";
+          startWrap.hidden = true;
+          document.getElementById("gCur").value = "10";
+          document.getElementById("gTarget").value = "100";
+          unitModeEl.value = "custom";
+          customWrap.style.display = "";
+          document.getElementById("gUnit").value = "人";
+        }
+      };
+    });
     document.getElementById("gColors").onclick = function (e) {
       var b = e.target.closest("[data-color]");
       if (!b) return;
@@ -4408,13 +4805,28 @@
       var unit = unitMode === "hours" ? "小時" : unitMode === "count" ? "次" :
         document.getElementById("gUnit").value.trim();
       if (unitMode === "custom" && !unit) return toast("請輸入自訂單位");
+      var direction = document.getElementById("gDir").value === "down" ? "down" : "up";
+      var curNum = Number(document.getElementById("gCur").value) || 0;
+      var tgtRaw = Number(document.getElementById("gTarget").value);
+      var tgtNum = direction === "down" ? (isFinite(tgtRaw) ? Math.max(0, tgtRaw) : 0) : Math.max(1, tgtRaw || 1);
+      var startRaw = document.getElementById("gStart").value;
+      var startVal = startRaw !== "" && isFinite(Number(startRaw))
+        ? Number(startRaw)
+        : (direction === "down" ? curNum : null);
       var now = Date.now();
+      var initLogs = Array.isArray(g.logs) ? g.logs.slice() : [];
+      if (!g.id && !initLogs.length && (curNum !== 0 || direction === "down")) {
+        initLogs.push({ id: uid(), date: todayKey(), value: curNum, note: "起始紀錄", updatedAt: now });
+      }
       var payload = normalizeGoal({
         title: title,
         kind: g.kind,
         goalType: document.getElementById("gType").value || "general",
-        current: Number(document.getElementById("gCur").value) || 0,
-        target: Number(document.getElementById("gTarget").value) || 1,
+        direction: direction,
+        startValue: startVal,
+        logs: initLogs,
+        current: curNum,
+        target: tgtNum,
         unitMode: unitMode,
         unit: unit,
         color: document.getElementById("gColor").value || selectedColor || palette[0],
@@ -4432,7 +4844,10 @@
           var keepCreated = existing.createdAt || g.createdAt || now;
           Object.assign(existing, payload);
           existing.createdAt = keepCreated;
-          if (Number(existing.current) < Number(existing.target)) existing.finishedAt = null;
+          var reached = existing.direction === "down"
+            ? Number(existing.current) <= Number(existing.target)
+            : Number(existing.current) >= Number(existing.target);
+          if (!reached) existing.finishedAt = null;
           else maybeFinishGoal(existing);
           touch(existing);
         }
@@ -4443,7 +4858,9 @@
       }
       saveState();
       closeModal();
-      var doneNow = Number(payload.current) >= Number(payload.target);
+      var doneNow = payload.direction === "down"
+        ? Number(payload.current) <= Number(payload.target)
+        : Number(payload.current) >= Number(payload.target);
       toast(doneNow ? "已存入成就列表" : "目標已儲存");
       render();
     };
@@ -6009,6 +6426,13 @@
     if (editEvent) {
       var ev = state.events.find(function (x) { return x.id === editEvent.getAttribute("data-edit-event"); });
       if (ev) openEventEditor(ev);
+      return;
+    }
+
+    var goalChartBtn = t.closest("[data-goal-chart]");
+    if (goalChartBtn) {
+      var gc = state.goals.find(function (x) { return x.id === goalChartBtn.getAttribute("data-goal-chart"); });
+      if (gc) openGoalChartModal(gc);
       return;
     }
 

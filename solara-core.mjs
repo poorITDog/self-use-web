@@ -144,7 +144,23 @@ export function eventRepeatLabel(repeat) {
   return map[repeat || "none"] || "";
 }
 
-/** Normalize one goal: hours/count units, cert/outcome types, achievements. */
+/** Normalize one goal log point: { id, date, value, note, updatedAt }. */
+export function normalizeGoalLog(raw) {
+  const d = raw || {};
+  const id = String(d.id || "").trim();
+  const date = String(d.date || "").trim();
+  const val = Number(d.value);
+  if (!id || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(val)) return null;
+  return {
+    id,
+    date,
+    value: Math.round(val * 100) / 100,
+    note: String(d.note || "").trim(),
+    updatedAt: Number(d.updatedAt) || 0,
+  };
+}
+
+/** Normalize one goal: hours/count units, cert/outcome types, direction, progress logs, achievements. */
 export function normalizeGoal(g) {
   const raw = g || {};
   let unitMode = raw.unitMode || "";
@@ -161,13 +177,31 @@ export function normalizeGoal(g) {
   let unit = unitRaw;
   if (unitMode === "hours") unit = unit || "小時";
   if (unitMode === "count") unit = unit || "次";
+  const direction = raw.direction === "down" ? "down" : "up";
   const finishedAt = raw.finishedAt ? Number(raw.finishedAt) || null : null;
   const createdAt = Number(raw.createdAt) || Number(raw.updatedAt) || null;
+  const logs = Array.isArray(raw.logs)
+    ? raw.logs.map(normalizeGoalLog).filter(Boolean).sort((a, b) => {
+        if (a.date !== b.date) return a.date.localeCompare(b.date);
+        return (a.updatedAt || 0) - (b.updatedAt || 0);
+      })
+    : [];
+  const rawStart = raw.startValue;
+  const startValue = rawStart !== undefined && rawStart !== null && rawStart !== "" && Number.isFinite(Number(rawStart))
+    ? Math.round(Number(rawStart) * 100) / 100
+    : null;
+  const targetVal = Number(raw.target);
+  const target = direction === "down"
+    ? (Number.isFinite(targetVal) ? Math.max(0, Math.round(targetVal * 100) / 100) : 0)
+    : Math.max(1, Number.isFinite(targetVal) ? targetVal : 1);
   return Object.assign(
     {
       habitId: "",
       unit: "",
       unitMode: "count",
+      direction: "up",
+      startValue: null,
+      logs: [],
       current: 0,
       target: 1,
       kind: "short",
@@ -184,6 +218,9 @@ export function normalizeGoal(g) {
       habitId: raw.habitId || "",
       unitMode,
       unit,
+      direction,
+      startValue,
+      logs,
       goalType: raw.goalType || "general",
       outcome: raw.outcome || "",
       finishedAt,
@@ -191,10 +228,25 @@ export function normalizeGoal(g) {
       color: raw.color || "",
       lastBumpKey: raw.lastBumpKey || "",
       lastBumpAmount: Number(raw.lastBumpAmount) || 0,
-      current: Number(raw.current) || 0,
-      target: Math.max(1, Number(raw.target) || 1),
+      current: Number.isFinite(Number(raw.current)) ? Math.round(Number(raw.current) * 100) / 100 : 0,
+      target,
     }
   );
+}
+
+export function goalProgressPct(g) {
+  if (!g) return 0;
+  const cur = Number(g.current) || 0;
+  const tgt = Number(g.target) || 0;
+  if (g.direction === "down") {
+    if (cur <= tgt) return 100;
+    const start = g.startValue != null
+      ? Number(g.startValue)
+      : (g.logs && g.logs.length ? Number(g.logs[0].value) : cur);
+    if (!(start > tgt)) return 0;
+    return Math.max(0, Math.min(100, Math.round(((start - cur) / (start - tgt)) * 100)));
+  }
+  return Math.max(0, Math.min(100, Math.round((cur / Math.max(1, tgt)) * 100)));
 }
 
 export function isGoalFinished(g) {
@@ -221,6 +273,11 @@ export function goalTypeLabel(t) {
 /** Mark finished when progress reaches target; returns true if newly finished. */
 export function maybeFinishGoal(g, nowMs) {
   if (!g || g.finishedAt) return false;
+  if (g.direction === "down") {
+    if (Number(g.current) > Number(g.target || 0)) return false;
+    g.finishedAt = nowMs != null ? nowMs : Date.now();
+    return true;
+  }
   if (Number(g.current) < Number(g.target || 1)) return false;
   g.current = Math.max(Number(g.current) || 0, Number(g.target) || 1);
   g.finishedAt = nowMs != null ? nowMs : Date.now();

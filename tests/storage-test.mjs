@@ -20,6 +20,7 @@ import {
   eventOccursOn,
   eventRepeatLabel,
   normalizeGoal,
+  goalProgressPct,
   maybeFinishGoal,
   isGoalFinished,
   goalUnitLabel,
@@ -816,6 +817,32 @@ run("walletDailyAllowance and walletCategoryBreakdown compute daily budget and c
   assert.equal(cats[1].pct, 25);
   assert.equal(cats[2].label, "購物");
   assert.equal(cats[2].pct, 15);
+});
+
+run("downward goal (e.g. body fat 22% -> 15%) and logs calculate progress and finish accurately", () => {
+  const g = normalizeGoal({
+    id: "bf1",
+    title: "體脂降到 15%",
+    direction: "down",
+    startValue: 22,
+    current: 18.5,
+    target: 15,
+    unitMode: "custom",
+    unit: "%",
+    logs: [
+      { id: "l2", date: "2026-12-02", value: 18.5, note: "第4週", updatedAt: 2 },
+      { id: "l1", date: "2026-11-01", value: 22, note: "開始", updatedAt: 1 },
+    ],
+  });
+  assert.equal(g.direction, "down");
+  assert.equal(g.logs.length, 2);
+  assert.equal(g.logs[0].date, "2026-11-01", "logs sorted chronologically");
+  assert.equal(goalProgressPct(g), 50);
+  assert.equal(maybeFinishGoal(g, 999), false);
+  g.current = 15;
+  assert.equal(goalProgressPct(g), 100);
+  assert.equal(maybeFinishGoal(g, 999), true);
+  assert.equal(g.finishedAt, 999);
 });
 
 console.log("\n" + passed + " passed, " + failed + " failed");
