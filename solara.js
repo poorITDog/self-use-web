@@ -20,7 +20,7 @@
   var state = loadState();
   var ui = {
     view: "habits",
-    settingsTab: "goals",
+    settingsTab: "theme",
     calMonth: startOfMonth(new Date()),
     calSelected: dateKey(new Date()),
     calMode: "month",
@@ -2002,8 +2002,8 @@
     };
     document.getElementById("qaGoal").onclick = function () {
       closeModal();
-      ui.settingsTab = "goals";
-      setView("settings");
+      ui.habitsPanel = "goals";
+      setView("habits");
       openGoalEditor("short");
     };
     document.getElementById("qaCountdown").onclick = function () {
@@ -2140,9 +2140,11 @@
       var diaryLabel = diaryMood
         ? '<span class="diary-mood-glyph" aria-hidden="true">' + moodEmoji(diaryMood) + "</span>"
         : "今日日記";
+      var addAct = ui.habitsPanel === "goals" ? "add-goal-short" : "add-habit";
+      var addLabel = ui.habitsPanel === "goals" ? "新增目標" : "新增習慣";
       return '<button type="button" class="btn sm soft diary-app-btn" data-open-diary="' + diaryKey +
         '" aria-label="今日日記" title="今日日記">' + diaryLabel + "</button>" +
-        '<button type="button" class="icon-btn" data-action="add-habit" aria-label="新增習慣">' +
+        '<button type="button" class="icon-btn" data-action="' + addAct + '" aria-label="' + addLabel + '">' +
         '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></button>';
     }
     if (view === "tasks") {
@@ -3034,19 +3036,13 @@
       d.setDate(d.getDate() + 1);
     }
     var rate = due ? Math.round((done / due) * 100) : 0;
-    var onToday = !panel || panel === "today";
-    var hasActive = state.habits.some(function (h) { return !h.archived; });
-    // Quiet board entry — only when there are habits to show on the board.
-    var boardLink = onToday && hasActive
-      ? ' · <button type="button" class="week-board-link" data-habits-panel="board">儀表板</button>'
-      : "";
     return '<div class="week-summary week-summary-card">' +
       '<div class="week-summary-head">' +
       '<span class="week-summary-title">本週</span>' +
       '<span class="week-summary-meta">最佳連續 ' + bestStreak() + " 天 🔥</span></div>" +
       '<div class="week-dots">' + dots + "</div>" +
       '<div class="week-summary-foot muted tiny">達成 ' + rate + "% · 打卡 " + done + "/" + due +
-      boardLink + "</div></div>";
+      "</div></div>";
   }
 
   // Sun dial: the day drawn as an arc from 05:00 to 23:00. Each time-of-day
@@ -3121,23 +3117,36 @@
       "</section>";
   }
 
+  function habitsTopSegHtml(panel) {
+    return '<div class="seg habits-top-seg" role="tablist" aria-label="習慣與目標檢視">' +
+      '<button type="button" role="tab" aria-selected="' + (panel === "today" ? "true" : "false") +
+      '" class="' + (panel === "today" ? "on" : "") + '" data-habits-panel="today">今天</button>' +
+      '<button type="button" role="tab" aria-selected="' + (panel === "board" ? "true" : "false") +
+      '" class="' + (panel === "board" ? "on" : "") + '" data-habits-panel="board">儀表板</button>' +
+      '<button type="button" role="tab" aria-selected="' + (panel === "goals" ? "true" : "false") +
+      '" class="' + (panel === "goals" ? "on" : "") + '" data-habits-panel="goals">目標進度</button>' +
+      "</div>";
+  }
+
   function renderHabits() {
     var key = todayKey();
     var todayHabits = state.habits.filter(function (h) { return !h.archived && habitDueOn(h, key); });
     var active = state.habits.filter(function (h) { return !h.archived; });
-    // No habits → force today and clear poisoned board panel state.
-    if (!active.length) ui.habitsPanel = "today";
-    var panel = ui.habitsPanel === "board" ? "board" : "today";
-    // Today: week streak → habits. Board opens from week foot / board toolbar.
-    var html;
-    if (!active.length) {
-      html = weekSummaryHtml(panel) + emptyHabitsHtml();
+    var panel = ui.habitsPanel === "board" || ui.habitsPanel === "goals" ? ui.habitsPanel : "today";
+    var html = habitsTopSegHtml(panel);
+    if (panel === "goals") {
+      html += '<div class="habits-goals-panel">' + renderGoalsPanel() + "</div>";
     } else if (panel === "board") {
-      html = weekSummaryHtml(panel) + habitBoardHtml(active);
-      html += activeGoalsStripHtml();
+      if (!active.length) {
+        html += emptyHabitsHtml();
+      } else {
+        html += weekSummaryHtml(panel) + habitBoardHtml(active);
+      }
+    } else if (!active.length) {
+      html += weekSummaryHtml(panel) + emptyHabitsHtml();
     } else {
       // Today: act first (dial → list), reflect after (week summary).
-      html = sunDialHtml(todayHabits);
+      html += sunDialHtml(todayHabits);
       html += todayStripHtml(todayHabits);
       html += todayCheckinHtml(todayHabits);
       html += weekSummaryHtml(panel);
@@ -3232,6 +3241,14 @@
     };
     var freq = h.frequency || [];
     var palette = colors();
+    var linkedGoal = h.id
+      ? state.goals.find(function (g) { return isGoalOpen(g) && g.habitId === h.id; })
+      : null;
+    var openGoals = state.goals.filter(isGoalOpen);
+    var goalOpts = '<option value="">— 不連結 —</option>' +
+      openGoals.map(function (g) {
+        return opt(g.id, g.title, linkedGoal ? linkedGoal.id : "");
+      }).join("");
     openModal(
       "<h3>" + (h.id ? "編輯習慣" : "新增習慣") + "</h3>" +
       '<div class="field"><label>名稱</label><input id="hName" value="' + escAttr(h.name) + '" placeholder="例如：健身" /></div>' +
@@ -3247,6 +3264,8 @@
       '<div class="field"><label>結束時間（可選）</label><input id="hTimeEnd" type="time" value="' +
       escAttr(h.timeEnd || "") + '" /></div></div>' +
       '<p class="muted tiny" style="margin:-4px 0 10px">例如健身可設 06:30–08:30；只填開始亦可。</p>' +
+      '<div class="field"><label>連結目標（可選）</label><select id="hGoal">' + goalOpts + "</select>" +
+      '<p class="muted tiny" style="margin:6px 0 0">打卡時會自動推進所選目標的進度。</p></div>' +
       '<div class="field"><label>備註（可選）</label><input id="hNote" value="' + escAttr(h.note || "") + '" placeholder="補充說明" /></div>' +
       '<div class="field"><label>顏色</label><div class="swatches" id="hColors">' +
       palette.map(function (c) {
@@ -3312,12 +3331,28 @@
         frequency: frequency,
         archived: false
       };
+      var savedId;
       if (h.id) {
         Object.assign(h, payload);
         touch(h);
+        savedId = h.id;
       } else {
-        state.habits.push(touch(Object.assign({ id: uid(), createdAt: Date.now() }, payload)));
+        savedId = uid();
+        state.habits.push(touch(Object.assign({ id: savedId, createdAt: Date.now() }, payload)));
       }
+      var pickedGoalId = document.getElementById("hGoal").value || "";
+      state.goals.forEach(function (g) {
+        if (!isGoalOpen(g)) return;
+        if (g.id === pickedGoalId) {
+          if (g.habitId !== savedId) {
+            g.habitId = savedId;
+            touch(g);
+          }
+        } else if (g.habitId === savedId) {
+          g.habitId = "";
+          touch(g);
+        }
+      });
       saveState();
       closeModal();
       toast("習慣已儲存");
@@ -3869,12 +3904,14 @@
 
   function renderSettings() {
     var tabs = [
-      ["goals", "目標"],
-      ["archive", "封存"],
       ["theme", "主題"],
+      ["sync", "同步"],
       ["notify", "提醒"],
-      ["sync", "同步"]
+      ["archive", "封存"]
     ];
+    if (!tabs.some(function (t) { return t[0] === ui.settingsTab; })) {
+      ui.settingsTab = "theme";
+    }
     var html = '<div class="settings-wrap"><div class="seg settings-seg">';
     tabs.forEach(function (t) {
       html += '<button type="button" data-settings="' + t[0] + '" class="' +
@@ -3890,12 +3927,11 @@
     if (!el) return;
     var map = {
       sync: renderSyncPanel,
-      goals: renderGoalsPanel,
       archive: renderArchivePanel,
       theme: renderThemePanel,
       notify: renderNotifyPanel
     };
-    el.innerHTML = (map[ui.settingsTab] || renderGoalsPanel)();
+    el.innerHTML = (map[ui.settingsTab] || renderThemePanel)();
   }
 
   function renderArchivePanel() {
@@ -6190,10 +6226,8 @@
       flushDayJournalDrafts();
       saveState();
       var nextPanel = habitsPanel.getAttribute("data-habits-panel");
-      var hasActive = state.habits.some(function (h) { return !h.archived; });
-      // Ignore board while empty — otherwise first habit save lands on 儀表板.
-      ui.habitsPanel = nextPanel === "board" && hasActive ? "board" : "today";
-      renderHabits();
+      ui.habitsPanel = nextPanel === "board" || nextPanel === "goals" ? nextPanel : "today";
+      render();
       return;
     }
 
@@ -6320,9 +6354,8 @@
       var dest = jump.getAttribute("data-nav-jump");
       if (dest === "settings-goals") {
         closeModal();
-        ui.settingsTab = "goals";
-        // Must setView so .view/.nav active classes update (render alone keeps habits visible).
-        setView("settings");
+        ui.habitsPanel = "goals";
+        setView("habits");
       }
       return;
     }

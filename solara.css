@@ -4945,6 +4945,8 @@ button.habit-box-day:active {
 .countdown-unit-seg button { min-width: 52px; }
 
 .settings-seg { margin: 4px 0 18px; }
+.habits-top-seg { margin: 0 0 14px; }
+.habits-goals-panel .settings-group:first-child { margin-top: 0; }
 
 /* ── Empty states: an invitation, not decoration ── */
 .empty { padding: 40px 20px; color: var(--text-soft); }
