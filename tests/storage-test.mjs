@@ -35,6 +35,8 @@ import {
   ruleOccurrencesInMonth,
   walletMonthSummary,
   walletSavingsSummary,
+  walletDailyAllowance,
+  walletCategoryBreakdown,
 } from "../solara-core.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -789,6 +791,31 @@ run("mergeSyncState unions walletRules and transactions and respects tombstones"
   const { state } = mergeSyncState(local, remote, 200);
   assert.equal(state.walletRules.length, 1);
   assert.equal(state.transactions.map((x) => x.id).join(","), "txKeep");
+});
+
+run("walletDailyAllowance and walletCategoryBreakdown compute daily budget and category share", () => {
+  const now = new Date(2026, 11, 2); // 2026-12-02 (30 days left inclusive of Dec 2..31)
+  const d = walletDailyAllowance(3000, "2026-12", now);
+  assert.deepEqual(d, { daysLeft: 30, perDay: 100 });
+  assert.equal(walletDailyAllowance(3000, "2026-11", now), null);
+
+  const s = defaultState();
+  s.walletRules = [
+    normalizeWalletRule({ id: "r1", kind: "expense", title: "租金", amount: 6000, freq: "monthly", category: "住屋" }),
+  ];
+  s.transactions = [
+    normalizeTransaction({ id: "t1", title: "午餐", amount: 2500, date: "2026-12-02", category: "飲食" }),
+    normalizeTransaction({ id: "t2", title: "波鞋", amount: 1500, date: "2026-12-02", category: "購物" }),
+  ];
+  const sum = walletMonthSummary(s, "2026-12");
+  const cats = walletCategoryBreakdown(sum);
+  assert.equal(cats.length, 3);
+  assert.equal(cats[0].label, "住屋");
+  assert.equal(cats[0].pct, 60);
+  assert.equal(cats[1].label, "飲食");
+  assert.equal(cats[1].pct, 25);
+  assert.equal(cats[2].label, "購物");
+  assert.equal(cats[2].pct, 15);
 });
 
 console.log("\n" + passed + " passed, " + failed + " failed");

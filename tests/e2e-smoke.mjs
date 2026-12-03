@@ -397,7 +397,7 @@ await page.evaluate(() => {
 });
 await page.waitForSelector('#view-settings.active [data-settings="goals"].on');
 const jumped = await page.evaluate(() => ({
-  view: document.querySelector("#nav button.active")?.getAttribute("data-nav"),
+  view: document.querySelector(".view.active")?.getAttribute("data-view"),
   tabOn: document.querySelector("#view-settings.active [data-settings='goals']")?.classList.contains("on"),
   modalOpen: document.getElementById("modalBackdrop").classList.contains("open")
 }));

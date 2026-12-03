@@ -466,6 +466,43 @@ export function walletSavingsSummary(s, ymKey) {
   };
 }
 
+export function walletDailyAllowance(monthLeft, ymKey, nowDate) {
+  const now = nowDate instanceof Date ? nowDate : new Date();
+  if (ymKey !== monthKeyOf(now)) return null;
+  const daysLeft = Math.max(1, daysInMonth(ymKey) - now.getDate() + 1);
+  const perDay = monthLeft > 0 ? roundMoney(monthLeft / daysLeft) : 0;
+  return { daysLeft, perDay };
+}
+
+export function walletCategoryBreakdown(sum) {
+  if (!sum || !(sum.totalSpent > 0)) return [];
+  const map = new Map();
+  for (const item of sum.ruleBreakdown || []) {
+    if (!item || !item.rule || item.rule.kind === "income" || !(item.monthTotal > 0)) continue;
+    const cat = item.rule.category || "固定開支";
+    map.set(cat, roundMoney((map.get(cat) || 0) + item.monthTotal));
+  }
+  for (const tx of sum.monthTransactions || []) {
+    if (!tx || tx.kind === "income" || !(tx.amount > 0)) continue;
+    const cat = tx.category || "其他";
+    map.set(cat, roundMoney((map.get(cat) || 0) + tx.amount));
+  }
+  const rows = Array.from(map.entries())
+    .map(([label, amount]) => ({ label, amount }))
+    .sort((a, b) => b.amount - a.amount);
+  const grouped = rows.length <= 4
+    ? rows
+    : rows.slice(0, 4).concat([{
+        label: "其他",
+        amount: roundMoney(rows.slice(4).reduce((acc, r) => acc + r.amount, 0)),
+      }]);
+  return grouped.map((r) => ({
+    label: r.label,
+    amount: r.amount,
+    pct: Math.max(1, Math.round((r.amount / sum.totalSpent) * 100)),
+  }));
+}
+
 export function syncContentWeight(s) {
   const n = s && s.habits ? s : normalizeState(s);
   return (n.habits.length || 0) + (n.checkins.length || 0) +

@@ -33,6 +33,7 @@
     tasksDoneOpen: false,
     walletMonth: startOfMonth(new Date()),
     walletFilter: "all",
+    lastMainView: "habits",
     focus: {
       running: false,
       mode: "focus",
@@ -2094,8 +2095,13 @@
       return '<button type="button" class="icon-btn" data-action="add-tx" aria-label="記一筆消費">' +
         '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></button>';
     }
+    if (view === "settings") {
+      return '<button type="button" class="btn sm soft" data-nav="' + escAttr(ui.lastMainView || "habits") + '">返回</button>';
+    }
     return "";
   }
+
+  var SETTINGS_GEAR_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>';
 
   function renderAppBar() {
     var view = ui.view;
@@ -2112,17 +2118,16 @@
       }
     }
     html += '</div><div class="app-bar-actions">' + appBarActionHtml(view);
-    if (view === "habits") {
-      var key = todayKey();
-      var todayHabits = state.habits.filter(function (h) {
-        return !h.archived && habitDueOn(h, key);
-      });
-      var doneCount = todayHabits.filter(function (h) { return isHabitDone(h, key); }).length;
+    if (view !== "diary") {
       html += '<button type="button" class="chip sync-chip sync-chip-icon sync-' + syncStatus +
         '" id="syncChip" data-sync="drive-pull" title="' +
         (syncStatus === "needsAuth" ? "登入已過期，點一下重新同步" : "點一下立即同步：" + syncStatusLabel()) +
         '" aria-label="雲端同步狀態：' + escAttr(syncStatusLabel()) +
         '"><span class="sync-dot" aria-hidden="true"></span></button>';
+    }
+    if (view !== "diary" && view !== "settings") {
+      html += '<button type="button" class="icon-btn settings-gear-btn" data-nav="settings" aria-label="設定" title="設定">' +
+        SETTINGS_GEAR_SVG + "</button>";
     }
     html += "</div>";
     var bar = document.getElementById("appBar");
@@ -5086,14 +5091,86 @@
     return bits.join(" · ");
   }
 
+  var WALLET_CAT_COLORS = ["#1c2140", "#E8902A", "#2F9E7A", "#3E7BD6", "#8B6FD6"];
+  var WALLET_DEFAULT_PRESETS = [
+    { title: "早餐", amount: 45, category: "飲食" },
+    { title: "午餐", amount: 70, category: "飲食" },
+    { title: "搭車", amount: 15, category: "交通" },
+    { title: "咖啡", amount: 38, category: "飲食" },
+    { title: "買日用品", amount: 120, category: "購物" }
+  ];
+
+  function walletDailyAllowance(monthLeft, ymKey, nowDate) {
+    var now = nowDate instanceof Date ? nowDate : new Date();
+    if (ymKey !== monthKeyOf(now)) return null;
+    var daysLeft = Math.max(1, daysInMonth(ymKey) - now.getDate() + 1);
+    var perDay = monthLeft > 0 ? roundMoney(monthLeft / daysLeft) : 0;
+    return { daysLeft: daysLeft, perDay: perDay };
+  }
+
+  function walletCategoryBreakdown(sum) {
+    if (!sum || !(sum.totalSpent > 0)) return [];
+    var map = {};
+    (sum.ruleBreakdown || []).forEach(function (item) {
+      if (!item || !item.rule || item.rule.kind === "income" || !(item.monthTotal > 0)) return;
+      var cat = item.rule.category || "固定開支";
+      map[cat] = roundMoney((map[cat] || 0) + item.monthTotal);
+    });
+    (sum.monthTransactions || []).forEach(function (tx) {
+      if (!tx || tx.kind === "income" || !(tx.amount > 0)) return;
+      var cat = tx.category || "其他";
+      map[cat] = roundMoney((map[cat] || 0) + tx.amount);
+    });
+    var rows = Object.keys(map).map(function (label) {
+      return { label: label, amount: map[label] };
+    }).sort(function (a, b) { return b.amount - a.amount; });
+    var grouped = rows.length <= 4 ? rows : rows.slice(0, 4).concat([{
+      label: "其他",
+      amount: roundMoney(rows.slice(4).reduce(function (acc, r) { return acc + r.amount; }, 0))
+    }]);
+    return grouped.map(function (r, idx) {
+      return {
+        label: r.label,
+        amount: r.amount,
+        pct: Math.max(1, Math.round((r.amount / sum.totalSpent) * 100)),
+        color: WALLET_CAT_COLORS[idx % WALLET_CAT_COLORS.length]
+      };
+    });
+  }
+
+  function walletQuickPresets() {
+    var seen = {};
+    var out = [];
+    var recent = (state.transactions || []).filter(function (t) {
+      return t && t.kind !== "income" && t.title && t.amount > 0;
+    }).slice().sort(function (a, b) {
+      return (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0);
+    });
+    recent.forEach(function (t) {
+      var k = t.title.trim();
+      if (seen[k] || out.length >= 4) return;
+      seen[k] = true;
+      out.push({ title: k, amount: t.amount, category: t.category || "" });
+    });
+    WALLET_DEFAULT_PRESETS.forEach(function (p) {
+      if (seen[p.title] || out.length >= 5) return;
+      seen[p.title] = true;
+      out.push(p);
+    });
+    return out;
+  }
+
   function renderWallet() {
     var root = document.getElementById("view-wallet");
     if (!root) return;
-    var monthDate = ui.walletMonth || startOfMonth(new Date());
+    var nowDate = new Date();
+    var monthDate = ui.walletMonth || startOfMonth(nowDate);
     var ymKey = monthKeyOf(monthDate);
-    var nowYm = monthKeyOf(new Date());
+    var nowYm = monthKeyOf(nowDate);
     var sum = walletMonthSummary(state, ymKey);
     var sav = walletSavingsSummary(state, ymKey);
+    var daily = walletDailyAllowance(sum.monthLeft, ymKey, nowDate);
+    var cats = walletCategoryBreakdown(sum);
     var rules = state.walletRules || [];
     var txs = state.transactions || [];
     var hasAny = rules.length > 0 || txs.length > 0 || sav.baseSavings !== 0;
@@ -5119,7 +5196,7 @@
       '<button type="button" class="btn icon-only" data-wallet-month="next" aria-label="下個月">›</button>' +
       "</div>";
 
-    // Hero Summary Card
+    // Compact Hero Summary Card
     html += '<section class="wallet-hero' + (isDeficit ? " is-deficit" : "") + '" aria-label="本月收支總覽">' +
       '<div class="wallet-hero-top">' +
       '<div>' +
@@ -5128,11 +5205,14 @@
       fmtMoney(sum.monthLeft, { signed: true }) +
       "</div>" +
       '<div class="wallet-hero-status">' + esc(statusText) + "</div>" +
+      (daily && sum.monthLeft > 0
+        ? '<div class="wallet-daily-chip">餘下 ' + daily.daysLeft + " 日 · 每日可用 <strong>" + fmtMoney(daily.perDay) + "</strong></div>"
+        : "") +
       "</div>" +
       '<span class="wallet-spent-badge' + (isDeficit ? " neg" : "") + '">已用 ' + sum.spentPct + "%</span>" +
       "</div>" +
       '<div class="wallet-bar" aria-hidden="true"><i style="width:' + barPct + '%"></i></div>' +
-      '<div class="wallet-metrics">' +
+      '<div class="wallet-metrics wallet-metrics-2col">' +
       '<div class="wallet-metric">' +
       '<span class="wallet-metric-label">本月收入</span>' +
       '<strong class="wallet-metric-val">' + fmtMoney(sum.totalIncome) + "</strong>" +
@@ -5144,14 +5224,32 @@
       '<strong class="wallet-metric-val">' + fmtMoney(sum.totalSpent) + "</strong>" +
       '<span class="wallet-metric-sub">固定 ' + fmtMoney(sum.fixedExpense) + " · 消費 " + fmtMoney(sum.oneTimeExpense) + "</span>" +
       "</div>" +
-      '<button type="button" class="wallet-metric wallet-metric-btn" data-action="wallet-savings" aria-label="設定現有儲蓄與貨幣">' +
-      '<span class="wallet-metric-label">目前儲蓄</span>' +
-      '<strong class="wallet-metric-val' + (sav.totalSavings < 0 ? " neg" : "") + '">' + fmtMoney(sav.totalSavings) + "</strong>" +
-      '<span class="wallet-metric-sub">' +
-      (sav.baseSavings ? "原有 " + fmtMoney(sav.baseSavings) : "點此設定現有儲蓄") +
-      "</span></button>" +
       "</div>" +
-      "</section>";
+      '<button type="button" class="wallet-savings-bar" data-action="wallet-savings" aria-label="設定現有儲蓄與貨幣">' +
+      '<div class="wallet-savings-left">' +
+      '<span class="wallet-metric-label">目前儲蓄</span>' +
+      '<span class="wallet-savings-sub">' + (sav.baseSavings ? "原有 " + fmtMoney(sav.baseSavings) : "點此設定現有儲蓄") + "</span>" +
+      "</div>" +
+      '<div class="wallet-savings-right">' +
+      '<strong class="wallet-metric-val' + (sav.totalSavings < 0 ? " neg" : "") + '">' + fmtMoney(sav.totalSavings) + "</strong>" +
+      '<span class="wallet-savings-chev" aria-hidden="true">›</span>' +
+      "</div></button>";
+
+    if (cats.length) {
+      html += '<div class="wallet-cat-breakdown" aria-label="本月支出分類比例">' +
+        '<div class="wallet-cat-bar">';
+      cats.forEach(function (c) {
+        html += '<i style="width:' + c.pct + "%;background:" + c.color + '" title="' + escAttr(c.label + " " + c.pct + "%") + '"></i>';
+      });
+      html += '</div><div class="wallet-cat-legend">';
+      cats.forEach(function (c) {
+        html += '<span class="wallet-cat-item"><b style="background:' + c.color + '"></b>' +
+          esc(c.label) + " " + c.pct + "%</span>";
+      });
+      html += "</div></div>";
+    }
+
+    html += "</section>";
 
     // Quick Action Buttons
     html += '<div class="wallet-actions">' +
@@ -5271,6 +5369,15 @@
       note: ""
     };
     var kind = tx.kind === "income" ? "income" : "expense";
+    var presets = !tx.id ? walletQuickPresets() : [];
+    var presetHtml = presets.length
+      ? '<div class="field" id="txPresetsWrap"' + (kind === "expense" ? "" : " hidden") + '><label>常用快填（點一下自動填寫）</label>' +
+        '<div class="wallet-preset-row">' +
+        presets.map(function (p, idx) {
+          return '<button type="button" class="chip wallet-preset-chip" data-tx-preset="' + idx + '">' +
+            esc(p.title) + " " + esc(fmtMoney(p.amount)) + "</button>";
+        }).join("") + "</div></div>"
+      : "";
     var catChips = WALLET_CATEGORIES.map(function (c) {
       return '<button type="button" class="chip wallet-cat-chip' + (tx.category === c ? " on" : "") +
         '" data-pick-cat="' + escAttr(c) + '">' + esc(c) + "</button>";
@@ -5283,6 +5390,7 @@
       '<button type="button" class="' + (kind === "expense" ? "on" : "") + '" data-tx-kind="expense">一次性消費</button>' +
       '<button type="button" class="' + (kind === "income" ? "on" : "") + '" data-tx-kind="income">額外收入</button>' +
       "</div>" +
+      presetHtml +
       '<div class="field"><label>名稱</label><input id="txTitle" value="' + escAttr(tx.title || "") +
       '" placeholder="例如：午餐、買波鞋、獎金" autofocus /></div>' +
       '<div class="field"><label>金額 (' + esc(currencyPrefix()) + ')</label><input id="txAmount" type="number" inputmode="decimal" min="0" step="0.01" value="' +
@@ -5302,6 +5410,24 @@
         curKind = b.getAttribute("data-tx-kind") || "expense";
         document.querySelectorAll("#txKindSeg button").forEach(function (x) {
           x.classList.toggle("on", x === b);
+        });
+        var pw = document.getElementById("txPresetsWrap");
+        if (pw) pw.hidden = curKind !== "expense";
+      };
+    });
+    document.querySelectorAll("[data-tx-preset]").forEach(function (btn) {
+      btn.onclick = function () {
+        var idx = Number(btn.getAttribute("data-tx-preset"));
+        var p = presets[idx];
+        if (!p) return;
+        document.getElementById("txTitle").value = p.title;
+        document.getElementById("txAmount").value = String(p.amount);
+        document.getElementById("txCat").value = p.category || "";
+        document.querySelectorAll("[data-pick-cat]").forEach(function (x) {
+          x.classList.toggle("on", (p.category || "") === x.getAttribute("data-pick-cat"));
+        });
+        document.querySelectorAll("[data-tx-preset]").forEach(function (x) {
+          x.classList.toggle("on", x === btn);
         });
       };
     });
@@ -5569,6 +5695,7 @@
   function setView(name) {
     flushDayJournalDrafts();
     saveState();
+    if (name !== "settings" && name !== "diary") ui.lastMainView = name;
     ui.view = name;
     document.querySelectorAll(".view").forEach(function (v) {
       v.classList.toggle("active", v.getAttribute("data-view") === name);
