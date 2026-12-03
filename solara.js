@@ -628,15 +628,25 @@
     }
   };
 
+  var SYNC_CLOUD_SVG = '<svg class="sync-cloud-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>';
+
+  function syncChipTitle() {
+    if (!syncConnected()) return "雲端同步未連接，點一下前往設定";
+    if (syncStatus === "needsAuth") return "登入已過期，點一下重新同步";
+    return "點一下立即同步：" + syncStatusLabel();
+  }
+
+  function syncChipInnerHtml() {
+    return SYNC_CLOUD_SVG + '<span class="sync-dot" aria-hidden="true"></span>';
+  }
+
   function renderSyncChip() {
     var el = document.getElementById("syncChip");
     if (!el) return;
-    el.className = "chip sync-chip sync-chip-icon sync-" + syncStatus;
-    el.setAttribute("title", syncStatus === "needsAuth"
-      ? "登入已過期，點一下重新同步"
-      : "點一下立即同步：" + syncStatusLabel());
+    el.className = "icon-btn sync-chip sync-chip-icon sync-" + syncStatus;
+    el.setAttribute("title", syncChipTitle());
     el.setAttribute("aria-label", "雲端同步狀態：" + syncStatusLabel());
-    el.innerHTML = '<span class="sync-dot" aria-hidden="true"></span>';
+    el.innerHTML = syncChipInnerHtml();
   }
 
   function getStoredToken() {
@@ -2119,11 +2129,10 @@
     }
     html += '</div><div class="app-bar-actions">' + appBarActionHtml(view);
     if (view !== "diary") {
-      html += '<button type="button" class="chip sync-chip sync-chip-icon sync-' + syncStatus +
-        '" id="syncChip" data-sync="drive-pull" title="' +
-        (syncStatus === "needsAuth" ? "登入已過期，點一下重新同步" : "點一下立即同步：" + syncStatusLabel()) +
+      html += '<button type="button" class="icon-btn sync-chip sync-chip-icon sync-' + syncStatus +
+        '" id="syncChip" data-sync="drive-pull" title="' + escAttr(syncChipTitle()) +
         '" aria-label="雲端同步狀態：' + escAttr(syncStatusLabel()) +
-        '"><span class="sync-dot" aria-hidden="true"></span></button>';
+        '">' + syncChipInnerHtml() + "</button>";
     }
     if (view !== "diary" && view !== "settings") {
       html += '<button type="button" class="icon-btn settings-gear-btn" data-nav="settings" aria-label="設定" title="設定">' +
@@ -6222,7 +6231,14 @@
       else if (mode === "disconnect") disconnectGoogleDrive();
       else if (mode === "gh-connect") connectGitHub();
       else if (mode === "gh-disconnect") disconnectGitHub();
-      else if (mode === "drive-pull") drivePush(); // 立即同步 = fetch+merge+push
+      else if (mode === "drive-pull") {
+        if (!syncConnected()) {
+          ui.settingsTab = "sync";
+          setView("settings");
+        } else {
+          drivePush(); // 立即同步 = fetch+merge+push
+        }
+      }
       return;
     }
   }

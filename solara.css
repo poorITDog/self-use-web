@@ -4865,16 +4865,31 @@ button.habit-box-day:active {
 
 .sync-chip,
 .sync-chip-icon {
-  width: 32px;
-  min-width: 32px;
-  height: 32px;
+  position: relative;
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
   padding: 0;
+  display: inline-flex;
+  align-items: center;
   justify-content: center;
   border-radius: 50%;
-  background: transparent;
-  box-shadow: none;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: var(--shadow-sm);
 }
-.sync-dot { width: 8px; height: 8px; background: var(--leaf); }
+.sync-chip.sync-disconnected { color: var(--text-mute); }
+.sync-cloud-ico { width: 20px; height: 20px; }
+.sync-chip-icon .sync-dot {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.5px solid var(--paper);
+  background: var(--leaf);
+}
 .sync-chip.sync-disconnected .sync-dot { background: var(--line-strong); }
 .sync-chip.sync-syncing .sync-dot { background: var(--sun); animation: syncPulse 1s ease-in-out infinite; }
 .sync-chip.sync-failed .sync-dot,
