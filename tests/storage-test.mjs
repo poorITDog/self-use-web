@@ -30,6 +30,11 @@ import {
   streakForHabit,
   normalizeTask,
   openTasksSig,
+  normalizeWalletRule,
+  normalizeTransaction,
+  ruleOccurrencesInMonth,
+  walletMonthSummary,
+  walletSavingsSummary,
 } from "../solara-core.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -697,6 +702,93 @@ run("solara.js ships same tasks normalize/merge/toast contracts", () => {
   assert.ok(!/function toggleTaskDone[\s\S]*?markTombstone/.test(
     src.slice(src.indexOf("function toggleTaskDone"), src.indexOf("function deleteTaskById"))
   ), "toggle must not tombstone");
+});
+
+run("normalizeWalletRule & normalizeTransaction validate and normalize fields", () => {
+  assert.equal(normalizeWalletRule(null), null);
+  assert.equal(normalizeWalletRule({ id: "", title: "x" }), null);
+  assert.equal(normalizeTransaction({ id: "t1", title: " " }), null);
+  const r = normalizeWalletRule({
+    id: "r1",
+    kind: "income",
+    title: " 月薪 ",
+    amount: "25000.5",
+    freq: "monthly",
+    startMonth: "2026-11",
+  });
+  assert.equal(r.kind, "income");
+  assert.equal(r.title, "月薪");
+  assert.equal(r.amount, 25000.5);
+  assert.equal(r.active, true);
+  const tx = normalizeTransaction({
+    id: "tx1",
+    title: "午餐",
+    amount: 65,
+    date: "2026-11-26",
+    category: "飲食",
+  });
+  assert.equal(tx.kind, "expense");
+  assert.equal(tx.amount, 65);
+  assert.equal(tx.date, "2026-11-26");
+});
+
+run("walletMonthSummary calculates monthly/weekly/daily rules, one-time spend, and negative savings draw", () => {
+  const s = defaultState();
+  s.settings.walletBaseSavings = 10000;
+  s.settings.walletSavingsMonth = "2026-11";
+  // Nov 2026 has 30 days, and 4 Thursdays (5, 12, 19, 26)
+  s.walletRules = [
+    normalizeWalletRule({ id: "inc1", kind: "income", title: "月薪", amount: 20000, freq: "monthly", startMonth: "2026-11" }),
+    normalizeWalletRule({ id: "expM", kind: "expense", title: "租金", amount: 12000, freq: "monthly", startMonth: "2026-11" }),
+    normalizeWalletRule({ id: "expD", kind: "expense", title: "飯錢", amount: 100, freq: "daily", startMonth: "2026-11" }),
+    normalizeWalletRule({ id: "expW", kind: "expense", title: "買餸", amount: 500, freq: "weekly", weekday: 4, startMonth: "2026-11" }),
+  ];
+  assert.equal(ruleOccurrencesInMonth(s.walletRules[2], "2026-11"), 30);
+  assert.equal(ruleOccurrencesInMonth(s.walletRules[3], "2026-11"), 4);
+
+  s.transactions = [
+    normalizeTransaction({ id: "t1", kind: "expense", title: "新波鞋", amount: 4500, date: "2026-11-26" }),
+    normalizeTransaction({ id: "t2", kind: "income", title: "退稅", amount: 500, date: "2026-11-10" }),
+  ];
+
+  // Income: 20000 + 500 = 20500
+  // Spent: 12000 + 3000 + 2000 + 4500 = 21500
+  // Left: -1000 -> usedFromSavings: 1000
+  const sum = walletMonthSummary(s, "2026-11");
+  assert.equal(sum.totalIncome, 20500);
+  assert.equal(sum.fixedExpense, 17000);
+  assert.equal(sum.oneTimeExpense, 4500);
+  assert.equal(sum.totalSpent, 21500);
+  assert.equal(sum.monthLeft, -1000);
+  assert.equal(sum.monthSaved, 0);
+  assert.equal(sum.usedFromSavings, 1000);
+
+  const savNov = walletSavingsSummary(s, "2026-11");
+  assert.equal(savNov.totalSavings, 9000);
+
+  // Dec 2026 has 31 days and 5 Thursdays (3, 10, 17, 24, 31)
+  // Income: 20000; Spent: 12000 + 3100 + 2500 = 17600 -> +2400 saved
+  // Cumulative savings: 9000 + 2400 = 11400
+  const savDec = walletSavingsSummary(s, "2026-12");
+  assert.equal(savDec.totalSavings, 11400);
+});
+
+run("mergeSyncState unions walletRules and transactions and respects tombstones", () => {
+  const local = defaultState();
+  local.syncUpdatedAt = 500;
+  local.walletRules = [
+    normalizeWalletRule({ id: "r1", kind: "income", title: "月薪", amount: 25000, freq: "monthly", updatedAt: 500 }),
+  ];
+  local.tombstones = { txDel: 400 };
+  const remote = defaultState();
+  remote.transactions = [
+    normalizeTransaction({ id: "txDel", title: "已刪消費", amount: 100, date: "2026-11-20", updatedAt: 200 }),
+    normalizeTransaction({ id: "txKeep", title: "咖啡", amount: 40, date: "2026-11-21", updatedAt: 200 }),
+  ];
+  assert.ok(syncContentWeight(local) > 0);
+  const { state } = mergeSyncState(local, remote, 200);
+  assert.equal(state.walletRules.length, 1);
+  assert.equal(state.transactions.map((x) => x.id).join(","), "txKeep");
 });
 
 console.log("\n" + passed + " passed, " + failed + " failed");

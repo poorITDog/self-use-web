@@ -42,6 +42,8 @@ export function defaultState() {
       focusMin: 25,
       breakMin: 5,
       currencyLabel: "HKD",
+      walletBaseSavings: 0,
+      walletSavingsMonth: "",
       calShowHabits: true,
       calShowCountdowns: true,
       habitsBoardMode: "month",
@@ -59,6 +61,7 @@ export function defaultState() {
     events: [],
     dayEntries: [],
     tasks: [],
+    walletRules: [],
     transactions: [],
     // id → deletedAt — keeps hard deletes from resurrecting on union merge
     tombstones: {},
@@ -82,10 +85,15 @@ export function normalizeState(data) {
     "events",
     "dayEntries",
     "tasks",
+    "walletRules",
     "transactions",
   ]) {
     if (!Array.isArray(out[k])) out[k] = [];
   }
+  out.settings.walletBaseSavings = roundMoney(Number(out.settings.walletBaseSavings) || 0);
+  out.settings.walletSavingsMonth = /^\d{4}-\d{2}$/.test(String(out.settings.walletSavingsMonth || ""))
+    ? String(out.settings.walletSavingsMonth)
+    : "";
   out.dayEntries = out.dayEntries.map((d) => normalizeDayEntry(d));
   out.events = out.events.map((ev) =>
     Object.assign({ repeat: "none", until: "", note: "", allDay: false }, ev || {}, {
@@ -95,6 +103,12 @@ export function normalizeState(data) {
   );
   out.goals = out.goals.map((g) => normalizeGoal(g));
   out.tasks = (out.tasks || []).map(normalizeTask).filter((t) => t && t.id && t.title);
+  out.walletRules = (out.walletRules || [])
+    .map(normalizeWalletRule)
+    .filter((r) => r && r.id && r.title);
+  out.transactions = (out.transactions || [])
+    .map(normalizeTransaction)
+    .filter((tx) => tx && tx.id && tx.title);
   out.syncUpdatedAt = Number(out.syncUpdatedAt) || 0;
   out.syncBaseAt = Number(out.syncBaseAt) || 0;
   out.tombstones = data.tombstones && typeof data.tombstones === "object" ? data.tombstones : {};
@@ -246,13 +260,221 @@ export function openTasksSig(s) {
     .join("|");
 }
 
+export function roundMoney(n) {
+  const v = Number(n);
+  if (!Number.isFinite(v)) return 0;
+  return Math.round(v * 100) / 100;
+}
+
+export function monthKeyOf(d) {
+  if (typeof d === "string" && /^\d{4}-\d{2}/.test(d)) return d.slice(0, 7);
+  const x = d instanceof Date ? d : new Date(d || Date.now());
+  return `${x.getFullYear()}-${pad(x.getMonth() + 1)}`;
+}
+
+export function daysInMonth(ymKey) {
+  const [y, m] = String(ymKey || "").split("-").map(Number);
+  if (!y || !m) return 30;
+  return new Date(y, m, 0).getDate();
+}
+
+export function countWeekdayInMonth(ymKey, weekday) {
+  const [y, m] = String(ymKey || "").split("-").map(Number);
+  if (!y || !m) return 4;
+  const target = ((Number(weekday) % 7) + 7) % 7;
+  const total = new Date(y, m, 0).getDate();
+  let count = 0;
+  for (let day = 1; day <= total; day++) {
+    if (new Date(y, m - 1, day).getDay() === target) count++;
+  }
+  return count;
+}
+
+export function normalizeWalletRule(raw) {
+  const d = raw || {};
+  const id = String(d.id || "").trim();
+  const title = String(d.title || "").trim();
+  if (!id || !title) return null;
+  const kind = d.kind === "income" ? "income" : "expense";
+  const freq = ["monthly", "weekly", "daily", "yearly"].includes(d.freq) ? d.freq : "monthly";
+  const amount = Math.max(0, roundMoney(Number(d.amount) || 0));
+  const createdAt = Number(d.createdAt) || Number(d.updatedAt) || 0;
+  const updatedAt = Number(d.updatedAt) || createdAt;
+  const weekdayNum = Number(d.weekday);
+  const weekday = Number.isInteger(weekdayNum) && weekdayNum >= 0 && weekdayNum <= 6 ? weekdayNum : 1;
+  const monthNum = Number(d.monthOfYear);
+  const monthOfYear = Number.isInteger(monthNum) && monthNum >= 1 && monthNum <= 12 ? monthNum : 1;
+  const startMonth = /^\d{4}-\d{2}$/.test(String(d.startMonth || "")) ? String(d.startMonth) : "";
+  const endMonth = /^\d{4}-\d{2}$/.test(String(d.endMonth || "")) ? String(d.endMonth) : "";
+  return {
+    id,
+    kind,
+    title,
+    amount,
+    freq,
+    weekday,
+    monthOfYear,
+    startMonth,
+    endMonth,
+    active: d.active !== false,
+    category: String(d.category || "").trim(),
+    note: String(d.note || ""),
+    createdAt,
+    updatedAt,
+  };
+}
+
+export function normalizeTransaction(raw) {
+  const d = raw || {};
+  const id = String(d.id || "").trim();
+  const title = String(d.title || "").trim();
+  if (!id || !title) return null;
+  const kind = d.kind === "income" ? "income" : "expense";
+  const amount = Math.max(0, roundMoney(Number(d.amount) || 0));
+  const createdAt = Number(d.createdAt) || Number(d.updatedAt) || 0;
+  const updatedAt = Number(d.updatedAt) || createdAt;
+  let date = String(d.date || "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    date = createdAt ? dateKey(createdAt) : "";
+  }
+  return {
+    id,
+    kind,
+    title,
+    amount,
+    date,
+    category: String(d.category || "").trim(),
+    note: String(d.note || ""),
+    createdAt,
+    updatedAt,
+  };
+}
+
+export function walletSig(s) {
+  const rules = ((s && s.walletRules) || []).map((r) => `${r.id}:${r.updatedAt || 0}`).sort().join("|");
+  const txs = ((s && s.transactions) || []).map((t) => `${t.id}:${t.updatedAt || 0}`).sort().join("|");
+  return `${rules}#${txs}`;
+}
+
+export function ruleOccurrencesInMonth(rule, ymKey) {
+  if (!rule || rule.active === false || !/^\d{4}-\d{2}$/.test(String(ymKey || ""))) return 0;
+  if (rule.startMonth && ymKey < rule.startMonth) return 0;
+  if (rule.endMonth && ymKey > rule.endMonth) return 0;
+  if (rule.freq === "monthly") return 1;
+  if (rule.freq === "daily") return daysInMonth(ymKey);
+  if (rule.freq === "weekly") return countWeekdayInMonth(ymKey, rule.weekday);
+  if (rule.freq === "yearly") {
+    const m = Number(ymKey.split("-")[1]);
+    return (Number(rule.monthOfYear) || 1) === m ? 1 : 0;
+  }
+  return 1;
+}
+
+export function walletMonthSummary(s, ymKey) {
+  const ym = /^\d{4}-\d{2}$/.test(String(ymKey || "")) ? String(ymKey) : monthKeyOf(new Date());
+  let fixedIncome = 0;
+  let fixedExpense = 0;
+  const ruleBreakdown = [];
+  for (const r of (s && s.walletRules) || []) {
+    if (!r) continue;
+    const occ = ruleOccurrencesInMonth(r, ym);
+    const monthTotal = roundMoney((Number(r.amount) || 0) * occ);
+    if (r.kind === "income") fixedIncome = roundMoney(fixedIncome + monthTotal);
+    else fixedExpense = roundMoney(fixedExpense + monthTotal);
+    ruleBreakdown.push({ rule: r, occurrences: occ, monthTotal });
+  }
+  let oneTimeIncome = 0;
+  let oneTimeExpense = 0;
+  const monthTransactions = [];
+  for (const tx of (s && s.transactions) || []) {
+    if (!tx || !tx.date || tx.date.slice(0, 7) !== ym) continue;
+    monthTransactions.push(tx);
+    if (tx.kind === "income") oneTimeIncome = roundMoney(oneTimeIncome + (Number(tx.amount) || 0));
+    else oneTimeExpense = roundMoney(oneTimeExpense + (Number(tx.amount) || 0));
+  }
+  monthTransactions.sort((a, b) => {
+    if (a.date !== b.date) return b.date.localeCompare(a.date);
+    return (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0);
+  });
+  const totalIncome = roundMoney(fixedIncome + oneTimeIncome);
+  const totalSpent = roundMoney(fixedExpense + oneTimeExpense);
+  const monthLeft = roundMoney(totalIncome - totalSpent);
+  const monthSaved = monthLeft > 0 ? monthLeft : 0;
+  const usedFromSavings = monthLeft < 0 ? roundMoney(-monthLeft) : 0;
+  const spentPct = totalIncome > 0 ? Math.round((totalSpent / totalIncome) * 100) : (totalSpent > 0 ? 100 : 0);
+  return {
+    ym,
+    fixedIncome,
+    fixedExpense,
+    oneTimeIncome,
+    oneTimeExpense,
+    totalIncome,
+    totalSpent,
+    monthLeft,
+    monthSaved,
+    usedFromSavings,
+    spentPct,
+    ruleBreakdown,
+    monthTransactions,
+  };
+}
+
+export function walletEarliestMonth(s, fallbackYm) {
+  const cfgMonth = s && s.settings && s.settings.walletSavingsMonth;
+  if (cfgMonth && /^\d{4}-\d{2}$/.test(cfgMonth)) return cfgMonth;
+  let earliest = "";
+  for (const r of (s && s.walletRules) || []) {
+    if (r && r.startMonth && /^\d{4}-\d{2}$/.test(r.startMonth)) {
+      if (!earliest || r.startMonth < earliest) earliest = r.startMonth;
+    }
+  }
+  for (const tx of (s && s.transactions) || []) {
+    if (tx && tx.date && /^\d{4}-\d{2}/.test(tx.date)) {
+      const m = tx.date.slice(0, 7);
+      if (!earliest || m < earliest) earliest = m;
+    }
+  }
+  return earliest || fallbackYm;
+}
+
+export function walletSavingsSummary(s, ymKey) {
+  const ym = /^\d{4}-\d{2}$/.test(String(ymKey || "")) ? String(ymKey) : monthKeyOf(new Date());
+  const baseSavings = roundMoney(Number(s && s.settings && s.settings.walletBaseSavings) || 0);
+  const startYm = walletEarliestMonth(s, ym);
+  if (ym < startYm) {
+    return { baseSavings, startYm, cumulativeNet: 0, totalSavings: baseSavings };
+  }
+  let [y, m] = startYm.split("-").map(Number);
+  const [endY, endM] = ym.split("-").map(Number);
+  let cumulativeNet = 0;
+  let guard = 0;
+  while ((y < endY || (y === endY && m <= endM)) && guard < 240) {
+    const cur = `${y}-${pad(m)}`;
+    cumulativeNet = roundMoney(cumulativeNet + walletMonthSummary(s, cur).monthLeft);
+    m++;
+    if (m > 12) {
+      m = 1;
+      y++;
+    }
+    guard++;
+  }
+  return {
+    baseSavings,
+    startYm,
+    cumulativeNet,
+    totalSavings: roundMoney(baseSavings + cumulativeNet),
+  };
+}
+
 export function syncContentWeight(s) {
   const n = s && s.habits ? s : normalizeState(s);
   return (n.habits.length || 0) + (n.checkins.length || 0) +
     (n.events.length || 0) + (n.countdowns.length || 0) +
     (n.goals.length || 0) + (n.blocks.length || 0) +
     (n.focusSessions.length || 0) + ((n.dayEntries && n.dayEntries.length) || 0) +
+    ((n.walletRules && n.walletRules.length) || 0) +
     ((n.transactions && n.transactions.length) || 0) +
+    (Number(n.settings && n.settings.walletBaseSavings) > 0 ? 1 : 0) +
     ((n.tasks && n.tasks.length) || 0);
 }
 
@@ -373,6 +595,10 @@ export function mergeSyncState(local, remote, remoteUpdatedAt) {
   );
   merged.tasks = applyTombstones(
     mergeEntityLists(localNorm.tasks || [], remoteNorm.tasks || [], (x) => x.id),
+    merged.tombstones
+  );
+  merged.walletRules = applyTombstones(
+    mergeEntityLists(localNorm.walletRules || [], remoteNorm.walletRules || [], (x) => x.id),
     merged.tombstones
   );
   merged.transactions = applyTombstones(

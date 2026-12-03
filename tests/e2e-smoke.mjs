@@ -1154,5 +1154,88 @@ const noTaskUiOnHabits = await page.evaluate(() => {
 });
 await assert(noTaskUiOnHabits, "habits view has no task UI");
 
+// ── Wallet (錢包) ──
+await page.click('[data-nav="wallet"]');
+await page.waitForSelector("#view-wallet.active");
+await assert(
+  await page.$eval("#globalFab", (el) => !!el.hidden),
+  "FAB hidden on wallet view"
+);
+
+// Set monthly income
+await page.click('[data-action="set-monthly-income"]');
+await page.waitForSelector("#modalBackdrop.open #rAmount");
+await page.evaluate(() => {
+  document.getElementById("rTitle").value = "月薪";
+  document.getElementById("rAmount").value = "10000";
+  document.getElementById("rSave").click();
+});
+await page.waitForFunction(() => !document.getElementById("modalBackdrop").classList.contains("open"));
+await page.waitForFunction(() => {
+  const el = document.querySelector(".wallet-hero-amount");
+  return el && el.textContent.includes("+") && el.textContent.includes("10,000");
+});
+await assert(true, "wallet monthly income updates remaining balance");
+
+// Set base savings = 5000
+await page.click('[data-action="wallet-savings"]');
+await page.waitForSelector("#modalBackdrop.open #wBaseSavings");
+await page.evaluate(() => {
+  document.getElementById("wBaseSavings").value = "5000";
+  document.getElementById("wSavSave").click();
+});
+await page.waitForFunction(() => !document.getElementById("modalBackdrop").classList.contains("open"));
+
+// Add a daily fixed expense (100/day -> 3000 in 30-day month or 2800-3100)
+await page.click('[data-action="add-wallet-rule"]');
+await page.waitForSelector("#modalBackdrop.open #rTitle");
+await page.evaluate(() => {
+  document.getElementById("rTitle").value = "每日膳食";
+  document.getElementById("rAmount").value = "100";
+  document.querySelector('[data-rule-freq="daily"]').click();
+  document.getElementById("rSave").click();
+});
+await page.waitForFunction(() => !document.getElementById("modalBackdrop").classList.contains("open"));
+
+// Add one-time purchase of 9000 -> forces negative balance (-2000 for 30-day month) -> draws from savings
+await page.click('[data-action="add-tx"]');
+await page.waitForSelector("#modalBackdrop.open #txTitle");
+await page.evaluate(() => {
+  document.getElementById("txTitle").value = "大額購物";
+  document.getElementById("txAmount").value = "9000";
+  document.getElementById("txSave").click();
+});
+await page.waitForFunction(() => !document.getElementById("modalBackdrop").classList.contains("open"));
+const deficitCheck = await page.evaluate(() => {
+  const hero = document.querySelector(".wallet-hero");
+  const amt = document.querySelector(".wallet-hero-amount");
+  const status = document.querySelector(".wallet-hero-status");
+  return {
+    isDeficit: hero && hero.classList.contains("is-deficit"),
+    negText: amt && amt.textContent.trim().startsWith("-"),
+    statusUsedSavings: status && status.textContent.includes("動用儲蓄"),
+  };
+});
+await assert(deficitCheck.isDeficit && deficitCheck.negText && deficitCheck.statusUsedSavings,
+  "wallet shows negative balance and savings usage when overspent");
+
+// Edit and delete one-time purchase
+await page.click("[data-edit-tx]");
+await page.waitForSelector("#modalBackdrop.open #txDel");
+await page.evaluate(() => {
+  const real = window.confirm;
+  window.confirm = () => true;
+  document.getElementById("txDel").click();
+  window.confirm = real;
+});
+await page.waitForFunction(() => !document.getElementById("modalBackdrop").classList.contains("open"));
+await page.waitForFunction(() => {
+  const s = JSON.parse(localStorage.getItem("solara-v1") || "{}");
+  return (s.transactions || []).length === 0;
+});
+await assert(true, "wallet transaction deleted and tombstoned");
+
+await assert(errors.length === 0, "no console or page errors: " + JSON.stringify(errors));
+
 await browser.close();
 console.log("\nAll e2e smoke tests passed.");

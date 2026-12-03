@@ -31,6 +31,8 @@
     diaryDate: dateKey(new Date()),
     countdownUnit: "days",
     tasksDoneOpen: false,
+    walletMonth: startOfMonth(new Date()),
+    walletFilter: "all",
     focus: {
       running: false,
       mode: "focus",
@@ -223,6 +225,8 @@
         focusMin: 25,
         breakMin: 5,
         currencyLabel: "HKD",
+        walletBaseSavings: 0,
+        walletSavingsMonth: "",
         calShowHabits: true,
         calShowCountdowns: true,
         habitsBoardMode: "month",
@@ -241,8 +245,112 @@
       events: [],
       dayEntries: [],
       tasks: [],
+      walletRules: [],
+      transactions: [],
       tombstones: {}
     };
+  }
+
+  function roundMoney(n) {
+    var v = Number(n);
+    if (!isFinite(v)) return 0;
+    return Math.round(v * 100) / 100;
+  }
+
+  function monthKeyOf(d) {
+    if (typeof d === "string" && /^\d{4}-\d{2}/.test(d)) return d.slice(0, 7);
+    var x = (d instanceof Date) ? d : new Date(d || Date.now());
+    return x.getFullYear() + "-" + pad(x.getMonth() + 1);
+  }
+
+  function daysInMonth(ymKey) {
+    var p = String(ymKey || "").split("-").map(Number);
+    if (!p[0] || !p[1]) return 30;
+    return new Date(p[0], p[1], 0).getDate();
+  }
+
+  function countWeekdayInMonth(ymKey, weekday) {
+    var p = String(ymKey || "").split("-").map(Number);
+    if (!p[0] || !p[1]) return 4;
+    var target = ((Number(weekday) % 7) + 7) % 7;
+    var total = new Date(p[0], p[1], 0).getDate();
+    var count = 0;
+    for (var day = 1; day <= total; day++) {
+      if (new Date(p[0], p[1] - 1, day).getDay() === target) count++;
+    }
+    return count;
+  }
+
+  function normalizeWalletRule(raw) {
+    var d = raw || {};
+    var id = String(d.id || "").trim();
+    var title = String(d.title || "").trim();
+    if (!id || !title) return null;
+    var kind = d.kind === "income" ? "income" : "expense";
+    var freq = ["monthly", "weekly", "daily", "yearly"].indexOf(d.freq) >= 0 ? d.freq : "monthly";
+    var amount = Math.max(0, roundMoney(Number(d.amount) || 0));
+    var createdAt = Number(d.createdAt) || Number(d.updatedAt) || 0;
+    var updatedAt = Number(d.updatedAt) || createdAt;
+    var weekdayNum = Number(d.weekday);
+    var weekday = (isFinite(weekdayNum) && Math.floor(weekdayNum) === weekdayNum && weekdayNum >= 0 && weekdayNum <= 6)
+      ? weekdayNum : 1;
+    var monthNum = Number(d.monthOfYear);
+    var monthOfYear = (isFinite(monthNum) && Math.floor(monthNum) === monthNum && monthNum >= 1 && monthNum <= 12)
+      ? monthNum : 1;
+    var startMonth = /^\d{4}-\d{2}$/.test(String(d.startMonth || "")) ? String(d.startMonth) : "";
+    var endMonth = /^\d{4}-\d{2}$/.test(String(d.endMonth || "")) ? String(d.endMonth) : "";
+    return {
+      id: id,
+      kind: kind,
+      title: title,
+      amount: amount,
+      freq: freq,
+      weekday: weekday,
+      monthOfYear: monthOfYear,
+      startMonth: startMonth,
+      endMonth: endMonth,
+      active: d.active !== false,
+      category: String(d.category || "").trim(),
+      note: String(d.note || ""),
+      createdAt: createdAt,
+      updatedAt: updatedAt
+    };
+  }
+
+  function normalizeTransaction(raw) {
+    var d = raw || {};
+    var id = String(d.id || "").trim();
+    var title = String(d.title || "").trim();
+    if (!id || !title) return null;
+    var kind = d.kind === "income" ? "income" : "expense";
+    var amount = Math.max(0, roundMoney(Number(d.amount) || 0));
+    var createdAt = Number(d.createdAt) || Number(d.updatedAt) || 0;
+    var updatedAt = Number(d.updatedAt) || createdAt;
+    var date = String(d.date || "").trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      date = createdAt ? dateKey(createdAt) : "";
+    }
+    return {
+      id: id,
+      kind: kind,
+      title: title,
+      amount: amount,
+      date: date,
+      category: String(d.category || "").trim(),
+      note: String(d.note || ""),
+      createdAt: createdAt,
+      updatedAt: updatedAt
+    };
+  }
+
+  function walletSig(s) {
+    var rules = ((s && s.walletRules) || []).map(function (r) {
+      return r.id + ":" + (r.updatedAt || 0);
+    }).sort().join("|");
+    var txs = ((s && s.transactions) || []).map(function (t) {
+      return t.id + ":" + (t.updatedAt || 0);
+    }).sort().join("|");
+    return rules + "#" + txs;
   }
 
   function normalizeTask(raw) {
@@ -302,9 +410,13 @@
         repeat: c.repeat || (kind === "birthday" ? "yearly" : "none")
       });
     });
-    ["habits", "checkins", "blocks", "countdowns", "focusSessions", "goals", "events", "dayEntries", "tasks"].forEach(function (k) {
+    ["habits", "checkins", "blocks", "countdowns", "focusSessions", "goals", "events", "dayEntries", "tasks", "walletRules", "transactions"].forEach(function (k) {
       if (!Array.isArray(out[k])) out[k] = [];
     });
+    out.settings.walletBaseSavings = roundMoney(Number(out.settings.walletBaseSavings) || 0);
+    out.settings.walletSavingsMonth = /^\d{4}-\d{2}$/.test(String(out.settings.walletSavingsMonth || ""))
+      ? String(out.settings.walletSavingsMonth)
+      : "";
     out.dayEntries = out.dayEntries.map(function (d) { return normalizeDayEntry(d); });
     out.habits = out.habits.map(function (h) {
       var next = h && h.group === "朝早" ? Object.assign({}, h, { group: "早上" }) : (h || {});
@@ -319,7 +431,8 @@
     });
     out.goals = out.goals.map(function (g) { return normalizeGoal(g); });
     out.tasks = out.tasks.map(normalizeTask).filter(function (t) { return t && t.id && t.title; });
-    if (Array.isArray(data.transactions)) out.transactions = data.transactions;
+    out.walletRules = out.walletRules.map(normalizeWalletRule).filter(function (r) { return r && r.id && r.title; });
+    out.transactions = out.transactions.map(normalizeTransaction).filter(function (tx) { return tx && tx.id && tx.title; });
     out.syncUpdatedAt = Number(out.syncUpdatedAt) || 0;
     out.syncBaseAt = Number(out.syncBaseAt) || 0;
     out.tombstones = data.tombstones && typeof data.tombstones === "object" ? data.tombstones : {};
@@ -739,6 +852,9 @@
             if (openTasksSig(prev) !== openTasksSig(state)) {
               toast("已從另一部裝置更新待辦");
             }
+            if (walletSig(prev) !== walletSig(state)) {
+              toast("已從另一部裝置更新錢包");
+            }
           }
           var doPush = wantPush && shouldPushAfterMerge(result, !!pack.file);
           // Extra guard: never upload empty snapshot onto a non-empty cloud file.
@@ -880,7 +996,9 @@
       (n.events.length || 0) + (n.countdowns.length || 0) +
       (n.goals.length || 0) + (n.blocks.length || 0) +
       (n.focusSessions.length || 0) + ((n.dayEntries && n.dayEntries.length) || 0) +
+      ((n.walletRules && n.walletRules.length) || 0) +
       ((n.transactions && n.transactions.length) || 0) +
+      (Number(n.settings && n.settings.walletBaseSavings) > 0 ? 1 : 0) +
       ((n.tasks && n.tasks.length) || 0);
   }
 
@@ -1008,16 +1126,14 @@
       mergeEntityLists(localNorm.tasks || [], remoteNorm.tasks || [], function (x) { return x.id; }),
       merged.tombstones
     );
-    if (localNorm.transactions || remoteNorm.transactions) {
-      merged.transactions = applyTombstones(
-        mergeEntityLists(
-          localNorm.transactions || [],
-          remoteNorm.transactions || [],
-          function (x) { return x.id; }
-        ),
-        merged.tombstones
-      );
-    }
+    merged.walletRules = applyTombstones(
+      mergeEntityLists(localNorm.walletRules || [], remoteNorm.walletRules || [], function (x) { return x.id; }),
+      merged.tombstones
+    );
+    merged.transactions = applyTombstones(
+      mergeEntityLists(localNorm.transactions || [], remoteNorm.transactions || [], function (x) { return x.id; }),
+      merged.tombstones
+    );
     merged.syncUpdatedAt = Math.max(localTs, remoteTs, Date.now());
     merged.syncBaseAt = remoteTs;
     return { state: merged, winner: "merged", action: "merge" };
@@ -1796,6 +1912,7 @@
       '<button type="button" class="quick-add-btn" id="qaEvent"><span>行程</span><small>可重複約會</small></button>' +
       '<button type="button" class="quick-add-btn" id="qaGoal"><span>目標</span><small>可連習慣</small></button>' +
       '<button type="button" class="quick-add-btn" id="qaCountdown"><span>倒數</span><small>生日／紀念日</small></button>' +
+      '<button type="button" class="quick-add-btn" id="qaWallet"><span>錢包</span><small>記一筆消費</small></button>' +
       "</div>" +
       '<div class="row-actions"><button class="btn ghost" id="qaCancel">取消</button></div>'
     );
@@ -1826,6 +1943,11 @@
       setView("countdown");
       openCountdownEditor();
     };
+    document.getElementById("qaWallet").onclick = function () {
+      closeModal();
+      setView("wallet");
+      openTransactionEditor();
+    };
   }
 
   function openModal(html) {
@@ -1833,6 +1955,7 @@
     modal.style.transform = "";
     modal.classList.remove("sheet-dragging");
     modal.innerHTML = html;
+    modal.scrollTop = 0;
     document.getElementById("modalBackdrop").classList.add("open");
   }
 
@@ -1933,6 +2056,7 @@
     calendar: "日曆",
     countdown: "倒數",
     focus: "專注",
+    wallet: "錢包",
     settings: "設定"
   };
 
@@ -1965,6 +2089,10 @@
     }
     if (view === "countdown") {
       return '<button type="button" class="btn sm soft" data-action="add-countdown">+ 新增</button>';
+    }
+    if (view === "wallet") {
+      return '<button type="button" class="icon-btn" data-action="add-tx" aria-label="記一筆消費">' +
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></button>';
     }
     return "";
   }
@@ -4795,6 +4923,649 @@
     saveState();
   }
 
+  /* ── Wallet (錢包) ── */
+  var WALLET_CURRENCY_PREFIX = {
+    HKD: "HK$",
+    TWD: "NT$",
+    USD: "US$",
+    CNY: "¥",
+    JPY: "¥",
+    GBP: "£",
+    EUR: "€"
+  };
+  var WALLET_CATEGORIES = ["飲食", "交通", "購物", "娛樂", "居家", "醫療", "訂閱", "其他"];
+
+  function currencyPrefix() {
+    var code = (state.settings && state.settings.currencyLabel) || "HKD";
+    return WALLET_CURRENCY_PREFIX[code] || (code + " ");
+  }
+
+  function fmtMoney(amount, opts) {
+    opts = opts || {};
+    var val = roundMoney(Number(amount) || 0);
+    var neg = val < 0;
+    var abs = Math.abs(val);
+    var hasCents = Math.round((abs % 1) * 100) !== 0;
+    var numStr = abs.toLocaleString("en-US", {
+      minimumFractionDigits: hasCents ? 2 : 0,
+      maximumFractionDigits: 2
+    });
+    var prefix = currencyPrefix();
+    if (neg) return "-" + prefix + numStr;
+    if (opts.signed && val > 0) return "+" + prefix + numStr;
+    return prefix + numStr;
+  }
+
+  function ruleOccurrencesInMonth(rule, ymKey) {
+    if (!rule || rule.active === false || !/^\d{4}-\d{2}$/.test(String(ymKey || ""))) return 0;
+    if (rule.startMonth && ymKey < rule.startMonth) return 0;
+    if (rule.endMonth && ymKey > rule.endMonth) return 0;
+    if (rule.freq === "monthly") return 1;
+    if (rule.freq === "daily") return daysInMonth(ymKey);
+    if (rule.freq === "weekly") return countWeekdayInMonth(ymKey, rule.weekday);
+    if (rule.freq === "yearly") {
+      var m = Number(ymKey.split("-")[1]);
+      return (Number(rule.monthOfYear) || 1) === m ? 1 : 0;
+    }
+    return 1;
+  }
+
+  function walletMonthSummary(s, ymKey) {
+    var ym = /^\d{4}-\d{2}$/.test(String(ymKey || "")) ? String(ymKey) : monthKeyOf(new Date());
+    var fixedIncome = 0;
+    var fixedExpense = 0;
+    var ruleBreakdown = [];
+    ((s && s.walletRules) || []).forEach(function (r) {
+      if (!r) return;
+      var occ = ruleOccurrencesInMonth(r, ym);
+      var monthTotal = roundMoney((Number(r.amount) || 0) * occ);
+      if (r.kind === "income") fixedIncome = roundMoney(fixedIncome + monthTotal);
+      else fixedExpense = roundMoney(fixedExpense + monthTotal);
+      ruleBreakdown.push({ rule: r, occurrences: occ, monthTotal: monthTotal });
+    });
+    var oneTimeIncome = 0;
+    var oneTimeExpense = 0;
+    var monthTransactions = [];
+    ((s && s.transactions) || []).forEach(function (tx) {
+      if (!tx || !tx.date || tx.date.slice(0, 7) !== ym) return;
+      monthTransactions.push(tx);
+      if (tx.kind === "income") oneTimeIncome = roundMoney(oneTimeIncome + (Number(tx.amount) || 0));
+      else oneTimeExpense = roundMoney(oneTimeExpense + (Number(tx.amount) || 0));
+    });
+    monthTransactions.sort(function (a, b) {
+      if (a.date !== b.date) return b.date.localeCompare(a.date);
+      return (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0);
+    });
+    var totalIncome = roundMoney(fixedIncome + oneTimeIncome);
+    var totalSpent = roundMoney(fixedExpense + oneTimeExpense);
+    var monthLeft = roundMoney(totalIncome - totalSpent);
+    var monthSaved = monthLeft > 0 ? monthLeft : 0;
+    var usedFromSavings = monthLeft < 0 ? roundMoney(-monthLeft) : 0;
+    var spentPct = totalIncome > 0 ? Math.round((totalSpent / totalIncome) * 100) : (totalSpent > 0 ? 100 : 0);
+    return {
+      ym: ym,
+      fixedIncome: fixedIncome,
+      fixedExpense: fixedExpense,
+      oneTimeIncome: oneTimeIncome,
+      oneTimeExpense: oneTimeExpense,
+      totalIncome: totalIncome,
+      totalSpent: totalSpent,
+      monthLeft: monthLeft,
+      monthSaved: monthSaved,
+      usedFromSavings: usedFromSavings,
+      spentPct: spentPct,
+      ruleBreakdown: ruleBreakdown,
+      monthTransactions: monthTransactions
+    };
+  }
+
+  function walletEarliestMonth(s, fallbackYm) {
+    var cfgMonth = s && s.settings && s.settings.walletSavingsMonth;
+    if (cfgMonth && /^\d{4}-\d{2}$/.test(cfgMonth)) return cfgMonth;
+    var earliest = "";
+    ((s && s.walletRules) || []).forEach(function (r) {
+      if (r && r.startMonth && /^\d{4}-\d{2}$/.test(r.startMonth)) {
+        if (!earliest || r.startMonth < earliest) earliest = r.startMonth;
+      }
+    });
+    ((s && s.transactions) || []).forEach(function (tx) {
+      if (tx && tx.date && /^\d{4}-\d{2}/.test(tx.date)) {
+        var m = tx.date.slice(0, 7);
+        if (!earliest || m < earliest) earliest = m;
+      }
+    });
+    return earliest || fallbackYm;
+  }
+
+  function walletSavingsSummary(s, ymKey) {
+    var ym = /^\d{4}-\d{2}$/.test(String(ymKey || "")) ? String(ymKey) : monthKeyOf(new Date());
+    var baseSavings = roundMoney(Number(s && s.settings && s.settings.walletBaseSavings) || 0);
+    var startYm = walletEarliestMonth(s, ym);
+    if (ym < startYm) {
+      return { baseSavings: baseSavings, startYm: startYm, cumulativeNet: 0, totalSavings: baseSavings };
+    }
+    var sp = startYm.split("-").map(Number);
+    var ep = ym.split("-").map(Number);
+    var y = sp[0], m = sp[1];
+    var endY = ep[0], endM = ep[1];
+    var cumulativeNet = 0;
+    var guard = 0;
+    while ((y < endY || (y === endY && m <= endM)) && guard < 240) {
+      var cur = y + "-" + pad(m);
+      cumulativeNet = roundMoney(cumulativeNet + walletMonthSummary(s, cur).monthLeft);
+      m++;
+      if (m > 12) { m = 1; y++; }
+      guard++;
+    }
+    return {
+      baseSavings: baseSavings,
+      startYm: startYm,
+      cumulativeNet: cumulativeNet,
+      totalSavings: roundMoney(baseSavings + cumulativeNet)
+    };
+  }
+
+  function walletRuleFreqMeta(rule, occ, ymKey) {
+    if (!rule) return "";
+    var freqLabel = rule.freq === "daily" ? "每日"
+      : rule.freq === "weekly" ? "每週（星期" + DOW[rule.weekday] + "）"
+      : rule.freq === "yearly" ? "每年（" + (rule.monthOfYear || 1) + "月）"
+      : "每月";
+    var unitLabel = rule.freq === "daily" ? " 日" : " 次";
+    var bits = [rule.kind === "income" ? "固定收入" : "固定開支", freqLabel];
+    if (rule.active === false) {
+      bits.push("已暫停");
+    } else if (rule.startMonth && ymKey < rule.startMonth) {
+      bits.push(rule.startMonth + " 起");
+    } else if (rule.endMonth && ymKey > rule.endMonth) {
+      bits.push("已於 " + rule.endMonth + " 結束");
+    } else if (occ > 1) {
+      bits.push(fmtMoney(rule.amount) + " × " + occ + unitLabel);
+    }
+    if (rule.category) bits.push(rule.category);
+    return bits.join(" · ");
+  }
+
+  function renderWallet() {
+    var root = document.getElementById("view-wallet");
+    if (!root) return;
+    var monthDate = ui.walletMonth || startOfMonth(new Date());
+    var ymKey = monthKeyOf(monthDate);
+    var nowYm = monthKeyOf(new Date());
+    var sum = walletMonthSummary(state, ymKey);
+    var sav = walletSavingsSummary(state, ymKey);
+    var rules = state.walletRules || [];
+    var txs = state.transactions || [];
+    var hasAny = rules.length > 0 || txs.length > 0 || sav.baseSavings !== 0;
+
+    var isDeficit = sum.monthLeft < 0;
+    var statusText = "尚未設定本月收入與開支";
+    if (sum.totalIncome > 0 || sum.totalSpent > 0) {
+      if (isDeficit) statusText = "超出收入，已動用儲蓄 " + fmtMoney(sum.usedFromSavings);
+      else if (sum.monthLeft > 0) statusText = "本月可儲蓄 " + fmtMoney(sum.monthLeft);
+      else statusText = "收支剛好平衡";
+    }
+    var barPct = Math.max(0, Math.min(100, sum.spentPct));
+
+    var html = '<div class="wallet-page">';
+
+    // Month switcher toolbar
+    html += '<div class="cal-toolbar wallet-toolbar">' +
+      '<button type="button" class="btn icon-only" data-wallet-month="prev" aria-label="上個月">‹</button>' +
+      '<div class="wallet-month-head">' +
+      '<h2>' + monthDate.getFullYear() + " 年 " + (monthDate.getMonth() + 1) + " 月</h2>" +
+      (ymKey !== nowYm ? '<button type="button" class="wallet-today-pill" data-wallet-month="today">回到本月</button>' : "") +
+      "</div>" +
+      '<button type="button" class="btn icon-only" data-wallet-month="next" aria-label="下個月">›</button>' +
+      "</div>";
+
+    // Hero Summary Card
+    html += '<section class="wallet-hero' + (isDeficit ? " is-deficit" : "") + '" aria-label="本月收支總覽">' +
+      '<div class="wallet-hero-top">' +
+      '<div>' +
+      '<div class="wallet-hero-label">' + (isDeficit ? "本月結餘（超支）" : "本月剩餘") + "</div>" +
+      '<div class="wallet-hero-amount' + (isDeficit ? " neg" : (sum.monthLeft > 0 ? " pos" : "")) + '">' +
+      fmtMoney(sum.monthLeft, { signed: true }) +
+      "</div>" +
+      '<div class="wallet-hero-status">' + esc(statusText) + "</div>" +
+      "</div>" +
+      '<span class="wallet-spent-badge' + (isDeficit ? " neg" : "") + '">已用 ' + sum.spentPct + "%</span>" +
+      "</div>" +
+      '<div class="wallet-bar" aria-hidden="true"><i style="width:' + barPct + '%"></i></div>' +
+      '<div class="wallet-metrics">' +
+      '<div class="wallet-metric">' +
+      '<span class="wallet-metric-label">本月收入</span>' +
+      '<strong class="wallet-metric-val">' + fmtMoney(sum.totalIncome) + "</strong>" +
+      '<span class="wallet-metric-sub">' +
+      (sum.oneTimeIncome > 0 ? "固定 " + fmtMoney(sum.fixedIncome) + " · 額外 " + fmtMoney(sum.oneTimeIncome) : "固定月入") +
+      "</span></div>" +
+      '<div class="wallet-metric">' +
+      '<span class="wallet-metric-label">本月已用</span>' +
+      '<strong class="wallet-metric-val">' + fmtMoney(sum.totalSpent) + "</strong>" +
+      '<span class="wallet-metric-sub">固定 ' + fmtMoney(sum.fixedExpense) + " · 消費 " + fmtMoney(sum.oneTimeExpense) + "</span>" +
+      "</div>" +
+      '<button type="button" class="wallet-metric wallet-metric-btn" data-action="wallet-savings" aria-label="設定現有儲蓄與貨幣">' +
+      '<span class="wallet-metric-label">目前儲蓄</span>' +
+      '<strong class="wallet-metric-val' + (sav.totalSavings < 0 ? " neg" : "") + '">' + fmtMoney(sav.totalSavings) + "</strong>" +
+      '<span class="wallet-metric-sub">' +
+      (sav.baseSavings ? "原有 " + fmtMoney(sav.baseSavings) : "點此設定現有儲蓄") +
+      "</span></button>" +
+      "</div>" +
+      "</section>";
+
+    // Quick Action Buttons
+    html += '<div class="wallet-actions">' +
+      '<button type="button" class="btn" data-action="add-tx">+ 記一筆消費</button>' +
+      '<button type="button" class="btn soft" data-action="add-wallet-rule">+ 固定收支</button>' +
+      '<button type="button" class="btn soft" data-action="set-monthly-income">設每月收入</button>' +
+      '<button type="button" class="btn soft" data-action="wallet-savings">儲蓄設定</button>' +
+      "</div>";
+
+    if (!hasAny) {
+      html += '<div class="empty compact wallet-empty">' +
+        "<p><strong>開始管理你的每月收支</strong></p>" +
+        '<ol class="empty-steps">' +
+        "<li>設定每月收入（及現有儲蓄）</li>" +
+        "<li>加入固定開支（每月／每週／每日）</li>" +
+        "<li>隨時記下一次性消費，自動計出剩餘或動用儲蓄</li>" +
+        "</ol>" +
+        "</div>";
+    } else {
+      // Section 1: One-time transactions this month
+      var filter = ui.walletFilter || "all";
+      var visibleTxs = sum.monthTransactions.filter(function (tx) {
+        if (filter === "expense") return tx.kind !== "income";
+        if (filter === "income") return tx.kind === "income";
+        return true;
+      });
+      html += '<div class="wallet-sec-head">' +
+        '<span class="section-title">本月消費與額外收支 (' + sum.monthTransactions.length + ")</span>" +
+        '<div class="seg-inline wallet-filter-seg" role="group" aria-label="篩選紀錄">' +
+        '<button type="button" class="' + (filter === "all" ? "on" : "") + '" data-wallet-filter="all">全部</button>' +
+        '<button type="button" class="' + (filter === "expense" ? "on" : "") + '" data-wallet-filter="expense">消費</button>' +
+        '<button type="button" class="' + (filter === "income" ? "on" : "") + '" data-wallet-filter="income">收入</button>' +
+        "</div></div>";
+      if (!visibleTxs.length) {
+        html += '<div class="wallet-empty-card muted tiny">本月暫時未有相關一次性紀錄</div>';
+      } else {
+        html += '<div class="wallet-list">';
+        visibleTxs.forEach(function (tx) {
+          var isInc = tx.kind === "income";
+          var parts = String(tx.date || "").split("-");
+          var dateText = parts.length === 3 ? (Number(parts[1]) + "月" + Number(parts[2]) + "日") : tx.date;
+          var meta = [dateText];
+          if (tx.category) meta.push(tx.category);
+          if (tx.note) meta.push(tx.note);
+          html += '<button type="button" class="wallet-row" data-edit-tx="' + escAttr(tx.id) + '">' +
+            '<div class="wallet-row-main">' +
+            '<span class="wallet-row-title">' + esc(tx.title) + "</span>" +
+            '<span class="wallet-row-meta">' + esc(meta.join(" · ")) + "</span>" +
+            "</div>" +
+            '<span class="wallet-row-amt ' + (isInc ? "inc" : "exp") + '">' +
+            (isInc ? "+" : "-") + fmtMoney(tx.amount) +
+            "</span></button>";
+        });
+        html += "</div>";
+      }
+
+      // Section 2: Fixed income & expense rules
+      var sortedRules = sum.ruleBreakdown.slice().sort(function (a, b) {
+        if (a.rule.kind !== b.rule.kind) return a.rule.kind === "income" ? -1 : 1;
+        if ((a.rule.active !== false) !== (b.rule.active !== false)) return a.rule.active === false ? 1 : -1;
+        return (Number(b.rule.updatedAt) || 0) - (Number(a.rule.updatedAt) || 0);
+      });
+      html += '<div class="wallet-sec-head">' +
+        '<span class="section-title">固定收入與開支 (' + sortedRules.length + ")</span>" +
+        '<button type="button" class="btn sm soft" data-action="add-wallet-rule">+ 新增規則</button>' +
+        "</div>";
+      if (!sortedRules.length) {
+        html += '<div class="wallet-empty-card muted tiny">未有固定收支規則。可加入每月租金、每週買餸、每日交通或餐飲開支。</div>';
+      } else {
+        html += '<div class="wallet-list">';
+        sortedRules.forEach(function (item) {
+          var r = item.rule;
+          var isInc = r.kind === "income";
+          var paused = r.active === false || item.occurrences === 0;
+          html += '<button type="button" class="wallet-row' + (paused ? " is-muted" : "") + '" data-edit-rule="' + escAttr(r.id) + '">' +
+            '<div class="wallet-row-main">' +
+            '<span class="wallet-row-title">' + esc(r.title) + "</span>" +
+            '<span class="wallet-row-meta">' + esc(walletRuleFreqMeta(r, item.occurrences, ymKey)) + "</span>" +
+            "</div>" +
+            '<span class="wallet-row-amt ' + (isInc ? "inc" : "exp") + '">' +
+            (item.monthTotal > 0 ? ((isInc ? "+" : "-") + fmtMoney(item.monthTotal)) : fmtMoney(0)) +
+            "</span></button>";
+        });
+        html += "</div>";
+      }
+    }
+
+    html += "</div>";
+    root.innerHTML = html;
+  }
+
+  function deleteTransactionById(id) {
+    if (!id) return;
+    markTombstone(id);
+    state.transactions = (state.transactions || []).filter(function (x) { return x && x.id !== id; });
+    saveState();
+  }
+
+  function deleteWalletRuleById(id) {
+    if (!id) return;
+    markTombstone(id);
+    state.walletRules = (state.walletRules || []).filter(function (x) { return x && x.id !== id; });
+    saveState();
+  }
+
+  function openTransactionEditor(txOrNull, defaultKind) {
+    var viewYm = monthKeyOf(ui.walletMonth || new Date());
+    var nowKey = todayKey();
+    var defaultDate = nowKey.slice(0, 7) === viewYm ? nowKey : (viewYm + "-01");
+    var tx = txOrNull || {
+      id: "",
+      kind: defaultKind === "income" ? "income" : "expense",
+      title: "",
+      amount: "",
+      date: defaultDate,
+      category: "",
+      note: ""
+    };
+    var kind = tx.kind === "income" ? "income" : "expense";
+    var catChips = WALLET_CATEGORIES.map(function (c) {
+      return '<button type="button" class="chip wallet-cat-chip' + (tx.category === c ? " on" : "") +
+        '" data-pick-cat="' + escAttr(c) + '">' + esc(c) + "</button>";
+    }).join("");
+
+    openModal(
+      '<div class="wallet-modal">' +
+      '<h3 class="task-modal-title">' + (tx.id ? "編輯紀錄" : "記一筆收支") + "</h3>" +
+      '<div class="seg wallet-kind-seg" id="txKindSeg" role="group" aria-label="收支類型">' +
+      '<button type="button" class="' + (kind === "expense" ? "on" : "") + '" data-tx-kind="expense">一次性消費</button>' +
+      '<button type="button" class="' + (kind === "income" ? "on" : "") + '" data-tx-kind="income">額外收入</button>' +
+      "</div>" +
+      '<div class="field"><label>名稱</label><input id="txTitle" value="' + escAttr(tx.title || "") +
+      '" placeholder="例如：午餐、買波鞋、獎金" autofocus /></div>' +
+      '<div class="field"><label>金額 (' + esc(currencyPrefix()) + ')</label><input id="txAmount" type="number" inputmode="decimal" min="0" step="0.01" value="' +
+      escAttr(tx.amount === "" ? "" : String(tx.amount)) + '" placeholder="0" /></div>' +
+      '<div class="field"><label>日期</label><input id="txDate" type="date" value="' + escAttr(tx.date || defaultDate) + '" /></div>' +
+      '<div class="field"><label>分類（選填）</label><input id="txCat" value="' + escAttr(tx.category || "") +
+      '" placeholder="飲食、交通、購物…" /><div class="wallet-cat-row">' + catChips + "</div></div>" +
+      '<div class="field"><label>備註</label><textarea id="txNote" rows="2">' + esc(tx.note || "") + "</textarea></div>" +
+      '<div class="row-actions"><button type="button" class="btn" id="txSave">儲存</button>' +
+      (tx.id ? '<button type="button" class="btn warn" id="txDel">刪除紀錄</button>' : "") +
+      '<button type="button" class="btn ghost" id="txCancel">取消</button></div></div>'
+    );
+
+    var curKind = kind;
+    document.querySelectorAll("#txKindSeg button").forEach(function (b) {
+      b.onclick = function () {
+        curKind = b.getAttribute("data-tx-kind") || "expense";
+        document.querySelectorAll("#txKindSeg button").forEach(function (x) {
+          x.classList.toggle("on", x === b);
+        });
+      };
+    });
+    document.querySelectorAll("[data-pick-cat]").forEach(function (btn) {
+      btn.onclick = function () {
+        var c = btn.getAttribute("data-pick-cat") || "";
+        var input = document.getElementById("txCat");
+        input.value = input.value === c ? "" : c;
+        document.querySelectorAll("[data-pick-cat]").forEach(function (x) {
+          x.classList.toggle("on", input.value === x.getAttribute("data-pick-cat"));
+        });
+      };
+    });
+    document.getElementById("txCancel").onclick = closeModal;
+    document.getElementById("txSave").onclick = function () {
+      var title = document.getElementById("txTitle").value.trim();
+      if (!title) return toast("請輸入名稱");
+      var amount = roundMoney(Number(document.getElementById("txAmount").value));
+      if (!(amount > 0)) return toast("請輸入有效金額");
+      var date = String(document.getElementById("txDate").value || "").trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) date = defaultDate;
+      var category = document.getElementById("txCat").value.trim();
+      var note = document.getElementById("txNote").value;
+      if (tx.id) {
+        var existing = (state.transactions || []).find(function (x) { return x.id === tx.id; });
+        if (!existing) return;
+        existing.kind = curKind;
+        existing.title = title;
+        existing.amount = amount;
+        existing.date = date;
+        existing.category = category;
+        existing.note = note;
+        touch(existing);
+      } else {
+        var now = Date.now();
+        if (!Array.isArray(state.transactions)) state.transactions = [];
+        state.transactions.push(touch({
+          id: uid(),
+          kind: curKind,
+          title: title,
+          amount: amount,
+          date: date,
+          category: category,
+          note: note,
+          createdAt: now,
+          updatedAt: now
+        }));
+      }
+      saveState();
+      closeModal();
+      toast(tx.id ? "已儲存" : (curKind === "income" ? "已記下額外收入" : "已記下一筆消費"));
+      render();
+    };
+    if (tx.id) {
+      document.getElementById("txDel").onclick = function () {
+        if (!window.confirm("確定刪除此紀錄？")) return;
+        deleteTransactionById(tx.id);
+        closeModal();
+        toast("已刪除");
+        render();
+      };
+    }
+  }
+
+  function openWalletRuleEditor(ruleOrNull, preset) {
+    preset = preset || {};
+    var viewYm = monthKeyOf(ui.walletMonth || new Date());
+    var r = ruleOrNull || {
+      id: "",
+      kind: preset.kind === "income" ? "income" : "expense",
+      title: preset.title || "",
+      amount: "",
+      freq: preset.freq || "monthly",
+      weekday: new Date().getDay(),
+      monthOfYear: (new Date().getMonth() + 1),
+      startMonth: viewYm,
+      endMonth: "",
+      active: true,
+      category: "",
+      note: ""
+    };
+    var curKind = r.kind === "income" ? "income" : "expense";
+    var curFreq = r.freq || "monthly";
+    var curWeekday = Number.isInteger(Number(r.weekday)) ? Number(r.weekday) : 1;
+
+    var dowBtns = DOW_MON_ORDER.map(function (d) {
+      return '<button type="button" class="' + (curWeekday === d ? "on" : "") +
+        '" data-rule-dow="' + d + '">' + DOW[d] + "</button>";
+    }).join("");
+    var monthOpts = "";
+    for (var m = 1; m <= 12; m++) {
+      monthOpts += opt(m, m + " 月", r.monthOfYear || 1);
+    }
+
+    openModal(
+      '<div class="wallet-modal">' +
+      '<h3 class="task-modal-title">' + (r.id ? "編輯固定收支" : "新增固定收支") + "</h3>" +
+      '<div class="seg wallet-kind-seg" id="ruleKindSeg" role="group" aria-label="收支類型">' +
+      '<button type="button" class="' + (curKind === "expense" ? "on" : "") + '" data-rule-kind="expense">固定開支</button>' +
+      '<button type="button" class="' + (curKind === "income" ? "on" : "") + '" data-rule-kind="income">固定收入</button>' +
+      "</div>" +
+      '<div class="field"><label>名稱</label><input id="rTitle" value="' + escAttr(r.title || "") +
+      '" placeholder="例如：月薪、租金、買餸、搭車" autofocus /></div>' +
+      '<div class="field"><label>每次金額 (' + esc(currencyPrefix()) + ')</label><input id="rAmount" type="number" inputmode="decimal" min="0" step="0.01" value="' +
+      escAttr(r.amount === "" ? "" : String(r.amount)) + '" placeholder="0" /></div>' +
+      '<div class="field"><label>重複頻率</label>' +
+      '<div class="seg" id="ruleFreqSeg">' +
+      '<button type="button" class="' + (curFreq === "monthly" ? "on" : "") + '" data-rule-freq="monthly">每月</button>' +
+      '<button type="button" class="' + (curFreq === "weekly" ? "on" : "") + '" data-rule-freq="weekly">每週</button>' +
+      '<button type="button" class="' + (curFreq === "daily" ? "on" : "") + '" data-rule-freq="daily">每日</button>' +
+      '<button type="button" class="' + (curFreq === "yearly" ? "on" : "") + '" data-rule-freq="yearly">每年</button>' +
+      "</div></div>" +
+      '<div class="field" id="ruleDowWrap"' + (curFreq === "weekly" ? "" : " hidden") + '><label>逢星期幾（依當月出現次數計）</label>' +
+      '<div class="week-picks" id="ruleDowPicks">' + dowBtns + "</div></div>" +
+      '<div class="field" id="ruleMonthWrap"' + (curFreq === "yearly" ? "" : " hidden") + '><label>每年幾月</label>' +
+      '<select id="rMonthOfYear">' + monthOpts + "</select></div>" +
+      '<div class="wallet-field-row">' +
+      '<div class="field"><label>開始月份（選填）</label><input id="rStartMonth" type="month" value="' + escAttr(r.startMonth || "") + '" /></div>' +
+      '<div class="field"><label>結束月份（選填）</label><input id="rEndMonth" type="month" value="' + escAttr(r.endMonth || "") + '" /></div>' +
+      "</div>" +
+      '<div class="field"><label>分類（選填）</label><input id="rCat" value="' + escAttr(r.category || "") + '" placeholder="住屋、飲食、薪金…" /></div>' +
+      '<label class="wallet-check-row"><input type="checkbox" id="rActive"' + (r.active !== false ? " checked" : "") + " /> <span>啟用此固定規則（暫停不會刪除過往紀錄）</span></label>" +
+      '<div class="row-actions"><button type="button" class="btn" id="rSave">儲存</button>' +
+      (r.id ? '<button type="button" class="btn warn" id="rDel">刪除規則</button>' : "") +
+      '<button type="button" class="btn ghost" id="rCancel">取消</button></div></div>'
+    );
+
+    document.querySelectorAll("#ruleKindSeg button").forEach(function (b) {
+      b.onclick = function () {
+        curKind = b.getAttribute("data-rule-kind") || "expense";
+        document.querySelectorAll("#ruleKindSeg button").forEach(function (x) {
+          x.classList.toggle("on", x === b);
+        });
+      };
+    });
+    document.querySelectorAll("#ruleFreqSeg button").forEach(function (b) {
+      b.onclick = function () {
+        curFreq = b.getAttribute("data-rule-freq") || "monthly";
+        document.querySelectorAll("#ruleFreqSeg button").forEach(function (x) {
+          x.classList.toggle("on", x === b);
+        });
+        document.getElementById("ruleDowWrap").hidden = curFreq !== "weekly";
+        document.getElementById("ruleMonthWrap").hidden = curFreq !== "yearly";
+      };
+    });
+    document.querySelectorAll("#ruleDowPicks button").forEach(function (b) {
+      b.onclick = function () {
+        curWeekday = Number(b.getAttribute("data-rule-dow"));
+        document.querySelectorAll("#ruleDowPicks button").forEach(function (x) {
+          x.classList.toggle("on", x === b);
+        });
+      };
+    });
+    document.getElementById("rCancel").onclick = closeModal;
+    document.getElementById("rSave").onclick = function () {
+      var title = document.getElementById("rTitle").value.trim();
+      if (!title) return toast("請輸入名稱");
+      var amount = roundMoney(Number(document.getElementById("rAmount").value));
+      if (!(amount > 0)) return toast("請輸入有效金額");
+      var startMonth = String(document.getElementById("rStartMonth").value || "").trim();
+      if (startMonth && !/^\d{4}-\d{2}$/.test(startMonth)) startMonth = "";
+      var endMonth = String(document.getElementById("rEndMonth").value || "").trim();
+      if (endMonth && !/^\d{4}-\d{2}$/.test(endMonth)) endMonth = "";
+      if (startMonth && endMonth && endMonth < startMonth) {
+        return toast("結束月份不能早於開始月份");
+      }
+      var monthOfYear = Number(document.getElementById("rMonthOfYear").value) || 1;
+      var category = document.getElementById("rCat").value.trim();
+      var active = !!document.getElementById("rActive").checked;
+
+      if (r.id) {
+        var existing = (state.walletRules || []).find(function (x) { return x.id === r.id; });
+        if (!existing) return;
+        existing.kind = curKind;
+        existing.title = title;
+        existing.amount = amount;
+        existing.freq = curFreq;
+        existing.weekday = curWeekday;
+        existing.monthOfYear = monthOfYear;
+        existing.startMonth = startMonth;
+        existing.endMonth = endMonth;
+        existing.active = active;
+        existing.category = category;
+        touch(existing);
+      } else {
+        var now = Date.now();
+        if (!Array.isArray(state.walletRules)) state.walletRules = [];
+        state.walletRules.push(touch({
+          id: uid(),
+          kind: curKind,
+          title: title,
+          amount: amount,
+          freq: curFreq,
+          weekday: curWeekday,
+          monthOfYear: monthOfYear,
+          startMonth: startMonth,
+          endMonth: endMonth,
+          active: active,
+          category: category,
+          note: "",
+          createdAt: now,
+          updatedAt: now
+        }));
+      }
+      saveState();
+      closeModal();
+      toast(r.id ? "已儲存" : "已新增固定規則");
+      render();
+    };
+    if (r.id) {
+      document.getElementById("rDel").onclick = function () {
+        if (!window.confirm("確定刪除此固定規則？")) return;
+        deleteWalletRuleById(r.id);
+        closeModal();
+        toast("已刪除");
+        render();
+      };
+    }
+  }
+
+  function openMonthlyIncomeShortcut() {
+    var existing = (state.walletRules || []).find(function (r) {
+      return r && r.kind === "income" && r.freq === "monthly" && r.active !== false;
+    }) || (state.walletRules || []).find(function (r) {
+      return r && r.kind === "income" && r.freq === "monthly";
+    });
+    if (existing) openWalletRuleEditor(existing);
+    else openWalletRuleEditor(null, { kind: "income", freq: "monthly", title: "每月收入" });
+  }
+
+  function openWalletSavingsModal() {
+    var curCode = (state.settings && state.settings.currencyLabel) || "HKD";
+    var base = roundMoney(Number(state.settings && state.settings.walletBaseSavings) || 0);
+    var startYm = (state.settings && state.settings.walletSavingsMonth) || monthKeyOf(ui.walletMonth || new Date());
+    var curOpts = Object.keys(WALLET_CURRENCY_PREFIX).map(function (c) {
+      return opt(c, c + " (" + WALLET_CURRENCY_PREFIX[c] + ")", curCode);
+    }).join("");
+    openModal(
+      '<div class="wallet-modal">' +
+      '<h3 class="task-modal-title">儲蓄與貨幣設定</h3>' +
+      '<p class="muted tiny" style="margin:0 0 12px">當某月結餘為負數（超支）時，系統會自動由儲蓄扣除；結餘為正數則累積入儲蓄。</p>' +
+      '<div class="field"><label>原有儲蓄金額 (' + esc(currencyPrefix()) + ')</label><input id="wBaseSavings" type="number" inputmode="decimal" step="0.01" value="' +
+      escAttr(String(base)) + '" /></div>' +
+      '<div class="field"><label>儲蓄起算月份</label><input id="wSavingsMonth" type="month" value="' + escAttr(startYm) + '" /></div>' +
+      '<div class="field"><label>貨幣單位</label><select id="wCurrency">' + curOpts + "</select></div>" +
+      '<div class="row-actions"><button type="button" class="btn" id="wSavSave">儲存</button>' +
+      '<button type="button" class="btn ghost" id="wSavCancel">取消</button></div></div>'
+    );
+    document.getElementById("wSavCancel").onclick = closeModal;
+    document.getElementById("wSavSave").onclick = function () {
+      var val = roundMoney(Number(document.getElementById("wBaseSavings").value) || 0);
+      var sm = String(document.getElementById("wSavingsMonth").value || "").trim();
+      if (sm && !/^\d{4}-\d{2}$/.test(sm)) sm = "";
+      var cur = document.getElementById("wCurrency").value || "HKD";
+      state.settings.walletBaseSavings = val;
+      state.settings.walletSavingsMonth = sm;
+      state.settings.currencyLabel = cur;
+      saveState();
+      closeModal();
+      toast("已更新儲蓄設定");
+      render();
+    };
+  }
+
   function setView(name) {
     flushDayJournalDrafts();
     saveState();
@@ -4822,12 +5593,13 @@
     else if (ui.view === "calendar") renderCalendar();
     else if (ui.view === "countdown") renderCountdown();
     else if (ui.view === "focus") renderFocus();
+    else if (ui.view === "wallet") renderWallet();
     else if (ui.view === "settings") renderSettings();
     var fab = document.getElementById("globalFab");
     if (fab) {
-      // Habits / tasks already have app-bar +; hide FAB so it doesn't cover trailing rows.
+      // Habits / tasks / wallet already have app-bar +; hide FAB so it doesn't cover trailing rows.
       fab.hidden = ui.view === "habits" || ui.view === "tasks" || ui.view === "diary" ||
-        ui.view === "focus" || ui.view === "settings" ||
+        ui.view === "focus" || ui.view === "wallet" || ui.view === "settings" ||
         (ui.view === "calendar" && ui.calMode === "timetable");
     }
     if (state.settings.notifyEnabled) scheduleHabitNotifications();
@@ -5012,7 +5784,45 @@
       else if (act === "add-event") openEventEditor();
       else if (act === "add-goal-short") openGoalEditor("short");
       else if (act === "add-goal-long") openGoalEditor("long");
+      else if (act === "add-tx") openTransactionEditor();
+      else if (act === "add-wallet-rule") openWalletRuleEditor();
+      else if (act === "set-monthly-income") openMonthlyIncomeShortcut();
+      else if (act === "wallet-savings") openWalletSavingsModal();
       else if (act === "quick-add") openQuickAdd();
+      return;
+    }
+
+    var wMonth = t.closest("[data-wallet-month]");
+    if (wMonth) {
+      var dir = wMonth.getAttribute("data-wallet-month");
+      if (dir === "today") ui.walletMonth = startOfMonth(new Date());
+      else ui.walletMonth = addMonths(ui.walletMonth || startOfMonth(new Date()), dir === "prev" ? -1 : 1);
+      renderWallet();
+      return;
+    }
+
+    var wFilter = t.closest("[data-wallet-filter]");
+    if (wFilter) {
+      ui.walletFilter = wFilter.getAttribute("data-wallet-filter") || "all";
+      renderWallet();
+      return;
+    }
+
+    var editTx = t.closest("[data-edit-tx]");
+    if (editTx) {
+      var txItem = (state.transactions || []).find(function (x) {
+        return x.id === editTx.getAttribute("data-edit-tx");
+      });
+      if (txItem) openTransactionEditor(txItem);
+      return;
+    }
+
+    var editRule = t.closest("[data-edit-rule]");
+    if (editRule) {
+      var ruleItem = (state.walletRules || []).find(function (x) {
+        return x.id === editRule.getAttribute("data-edit-rule");
+      });
+      if (ruleItem) openWalletRuleEditor(ruleItem);
       return;
     }
 
